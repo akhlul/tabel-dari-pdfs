@@ -13,7 +13,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.hyperlink import Hyperlink
 
-from .extract.quality import COL_NO
+from .extract.quality import COL_NO, detect_decimal
 
 ID_NUM = re.compile(r"^-?\d{1,3}(?:\.\d{3})+(?:,\d+)?$|^-?\d+(?:,\d+)?$")  # 1.234.567,89 · 12,8 · 1300
 SPACE_GROUPS = re.compile(r"^-?\s*\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?$|^-\s+\d")  # 5 474 · 30 049,5 · - 12
@@ -42,67 +42,6 @@ def to_number(s: str, decimal: str = ","):
     except ValueError:
         return None
     return int(v) if "." not in t and abs(v) < 2**53 else v
-
-
-# ---------------------------------------------------------------- decimal separator detection
-
-_TOKEN = re.compile(r"^\d+(?:[.,]\d+)+$")  # digits with at least one separator; plain integers say nothing
-_WRAP = re.compile(r"^[(\[]?[-+\u2212\u2013]?|%?[)\]]?\*{0,3}$")
-
-
-def _vote(cell: str) -> tuple[str, bool] | None:
-    """What one cell says about the decimal separator: (',' or '.', strong?) or None (no evidence).
-
-    strong: 10.498,2 / 1,234.5 (both present: the last one is the decimal) · 1.234.567 (repeated:
-            thousands) · 25,9 / 405.5 / 0,125 / 1234.567 (one separator not followed by a 3-digit group)
-    weak:   1.234 / 1,234 (one separator + exactly 3 digits: most likely a thousands separator)"""
-    t = _WRAP.sub("", (cell or "").strip().replace("\u00a0", "").replace("\u202f", "").replace(" ", ""))
-    if not _TOKEN.match(t):
-        return None
-    seps = [ch for ch in t if ch in ".,"]
-    groups = re.split(r"[.,]", t)
-    if len(set(seps)) == 2:
-        dec = seps[-1]
-        if seps.count(dec) != 1 or t.rfind(dec) < max(t.rfind(","), t.rfind(".")):
-            return None  # 1,2.3,4: not a number
-        thousands = groups[1:-1]
-        if len(groups[0]) > 3 or any(len(g) != 3 for g in thousands):
-            return None
-        return dec, True
-    s = seps[0]
-    other = "," if s == "." else "."
-    if len(seps) > 1:  # same separator repeated: thousands grouping (if the groups fit)
-        if len(groups[0]) > 3 or any(len(g) != 3 for g in groups[1:]):
-            return None  # 1.2.3 (a date or a code)
-        return other, True
-    head, tail = groups
-    if len(tail) != 3 or len(head) > 3 or head == "0":
-        return s, True
-    return other, False
-
-
-def detect_decimal(rows: list[list[str]], header_rows: int = 0, default: str = ",") -> dict:
-    """Guess the decimal separator of a table from its body cells.
-
-    Every number with a separator votes. Strong votes decide; weak ones (1.234: ambiguous) only break
-    a tie; with no evidence at all the default (Indonesian / BPS: ',') is kept."""
-    body = rows[header_rows:] or rows
-    strong = {",": 0, ".": 0}
-    weak = {",": 0, ".": 0}
-    for r in body:
-        for c in r:
-            v = _vote(c)
-            if v:
-                (strong if v[1] else weak)[v[0]] += 1
-    if strong[","] != strong["."]:
-        dec = "," if strong[","] > strong["."] else "."
-        sure = True
-    elif weak[","] != weak["."]:
-        dec = "," if weak[","] > weak["."] else "."
-        sure = False
-    else:
-        dec, sure = default, False
-    return {"decimal": dec, "sure": sure, "strong": strong, "weak": weak}
 
 
 def table_decimal(t: dict, requested: str = "auto") -> str:

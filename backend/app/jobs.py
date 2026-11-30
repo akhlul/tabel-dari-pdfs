@@ -13,6 +13,7 @@ from .config import JOB_WORKERS, JOBS_PER_USER
 from .documents import open_pdf, pdf_path
 from .extract import ENGINES, Table, extract_page
 from .extract.quality import COL_NO, is_value
+from .pagerotate import effective_rotations
 
 _pool = ThreadPoolExecutor(max_workers=JOB_WORKERS, thread_name_prefix="extract")
 _cancel: set[str] = set()
@@ -126,6 +127,7 @@ def _run(job_id: str, doc_id: str, engine: str, pages: list[int], replace: bool,
         con.execute("UPDATE jobs SET status='running', started_at=? WHERE id=?", (time.time(), job_id))
         try:
             pdf = open_pdf(pdf_path(doc_id))
+            rotations = effective_rotations(db.row(con.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()))
             found = 0
             errors: list[str] = []
             for n, page in enumerate(pages, 1):
@@ -134,7 +136,7 @@ def _run(job_id: str, doc_id: str, engine: str, pages: list[int], replace: bool,
                         _cancel.discard(job_id)
                         con.execute("UPDATE jobs SET status='cancelled', finished_at=? WHERE id=?", (time.time(), job_id))
                         return
-                res = extract_page(pdf, page, engine)
+                res = extract_page(pdf, page, engine, rotation=rotations[page - 1])
                 if res.get("error"):
                     errors.append(f"p{page}: {res['error']}")
                 with db.tx(con):

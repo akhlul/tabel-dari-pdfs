@@ -228,7 +228,7 @@ import Icon from '../components/Icon.astro';
       $('#rresult').innerHTML = r.mode === 'merge'
         ? `${icon('check', 'size-3.5 inline text-emerald-600')} Added ${plural(r.added_documents ?? 0, 'document')}.`
           + (r.skipped_existing ? ` ${plural(r.skipped_existing, 'document')} already here, skipped.` : '')
-          + (r.skipped_without_pdf ? ` ${plural(r.skipped_without_pdf, 'document')} skipped: the backup has no PDF for them.` : '')
+          + (r.missing_pdfs ? ` <span class="text-amber-700">${plural(r.missing_pdfs, 'document')} without a PDF file</span> (a data-only backup): download them from BPS in the Library, or upload each PDF.` : '')
           + ` The library now has ${plural(r.counts.documents, 'document')} and ${plural(r.counts.tables, 'table')}. <a href="/" class="text-brand-600 hover:underline">Open Library</a>`
         : `${icon('check', 'size-3.5 inline text-emerald-600')} Library replaced: ${plural(r.counts.documents, 'document')}, ${plural(r.counts.tables, 'table')}.`
           + (r.missing_pdfs ? ` <span class="text-amber-700">${plural(r.missing_pdfs, 'document')} without a PDF file.</span>` : '')

@@ -20,6 +20,7 @@ from .common import (MEDIA, PUBLIC_DOC_SQL, PUBLIC_TABLE_SQL, doc_kind, download
 from .documents import doc_dir, open_pdf, pdf_path
 from .extract import ENGINES, Table, extract_page
 from .extract.quality import remap_merges
+from .pagerotate import rotation_for
 
 router = APIRouter(prefix="/api")
 
@@ -539,7 +540,7 @@ async def reextract(table_id: str, body: Reextract):
 
     def run():
         pdf = open_pdf(pdf_path(t["document_id"]))
-        res = extract_page(pdf, t["page"], body.engine, clip)
+        res = extract_page(pdf, t["page"], body.engine, clip, rotation=rotation_for(t["document_id"], t["page"]))
         if res.get("error"):
             raise HTTPException(500, res["error"])
         found = [x for x in res["tables"] if x.rows]
@@ -600,12 +601,17 @@ def snapshot(request: Request, table_id: str, scale: float = Query(1.5, ge=0.5, 
     x0, y0, x1, y1 = t["bbox"]
     if x1 - x0 < 1 or y1 - y0 < 1:
         raise HTTPException(404, "Table has no region")
-    key = hashlib.md5(json.dumps([t["page"], t["bbox"], scale, pad]).encode()).hexdigest()[:12]
+    key = hashlib.md5(json.dumps([t["page"], t["bbox"], scale, pad, rotation_for(t["document_id"], t["page"])]).encode()).hexdigest()[:12]
     out = doc_dir(t["document_id"]) / "snap" / f"{table_id}-{key}.png"
     if not out.exists():
         out.parent.mkdir(parents=True, exist_ok=True)
         pdf = open_pdf(pdf_path(t["document_id"]))
         page = pdf[t["page"] - 1]
+        rotation = rotation_for(t["document_id"], t["page"])
+        if rotation:  # a sideways page: render it upright, with the region mapped into its turned frame
+            page.set_rotation((page.rotation + rotation) % 360)
+            r0 = pdfspine.Rect(x0, y0, x1, y1) * ~page.derotation_matrix
+            x0, y0, x1, y1 = r0.x0, r0.y0, r0.x1, r0.y1
         pw, ph = page.rect.width, page.rect.height
         r = (max(0, x0 - pad) * scale, max(0, y0 - pad) * scale, min(pw, x1 + pad) * scale, min(ph, y1 + pad) * scale)
         # pdfspine applies `clip` in output pixels (after the matrix)

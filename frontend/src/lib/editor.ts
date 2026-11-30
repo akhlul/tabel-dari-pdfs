@@ -72,6 +72,11 @@ const same = (a: Snapshot, b: Snapshot) => JSON.stringify(a) === JSON.stringify(
  * Spreadsheet-like editor for one table: edit cells, select ranges (drag / shift-click / row & column
  * headers), merge & unmerge cells, insert & delete rows / columns, undo / redo (seeded with saved versions).
  */
+const CELL_ZOOM_KEY = 'tdp.cellZoom';
+const CELL_ZOOM_STEP = 1.15;
+const CELL_ZOOM_MIN = 0.5;
+const CELL_ZOOM_MAX = 2.5;
+
 export class TableEditor {
   rows: string[][] = [];
   merges: Merge[] = [];
@@ -542,8 +547,15 @@ export class TableEditor {
           </label>
           <span data-decinfo class="text-[11.5px] whitespace-nowrap" aria-live="polite"></span>
         </div>
-        <div data-grid tabindex="0" aria-label="Table cells" class="flex-1 min-h-0 overflow-auto bg-surface focus-visible:outline-2 focus-visible:outline-brand-500 focus-visible:-outline-offset-2"></div>
-        <div data-status class="flex items-center gap-3 px-3 h-7 border-t border-ink-200 text-[11px] text-ink-500 bg-ink-50/70 whitespace-nowrap overflow-hidden"></div>
+        <div data-grid tabindex="0" aria-label="Table cells" class="flex-1 min-h-0 overflow-auto bg-ink-100 focus-visible:outline-2 focus-visible:outline-brand-500 focus-visible:-outline-offset-2"></div>
+        <div class="flex items-center h-7 border-t border-ink-200 bg-ink-50/70">
+          <div data-status class="flex flex-1 min-w-0 items-center gap-3 px-3 text-[11px] text-ink-500 whitespace-nowrap overflow-hidden"></div>
+          <div role="group" aria-label="Cell size" class="flex items-center h-full border-l border-ink-200 text-[11px] text-ink-600">
+            <button data-cell-zoom="out" class="w-7 h-full hover:bg-ink-100" title="Smaller cells (Ctrl+wheel over the cells)" aria-label="Smaller cells">−</button>
+            <button data-cell-zoom="reset" class="w-11 h-full hover:bg-ink-100 tabular-nums" title="Back to 100%"></button>
+            <button data-cell-zoom="in" class="w-7 h-full hover:bg-ink-100" title="Larger cells (Ctrl+wheel over the cells)" aria-label="Larger cells">+</button>
+          </div>
+        </div>
       </div>`;
     this.grid = this.root.querySelector('[data-grid]')!;
     this.root.querySelectorAll<HTMLButtonElement>('[data-op]').forEach((b) =>
@@ -556,8 +568,32 @@ export class TableEditor {
       this.updateDecimal();
       this.onChange({ decimal_sep: this.decimalSep });
     });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-cell-zoom]').forEach((b) => b.addEventListener('click', () => {
+      const action = b.dataset.cellZoom;
+      this.setCellZoom(action === 'reset' ? 1 : action === 'in' ? this.cellZoom * CELL_ZOOM_STEP : this.cellZoom / CELL_ZOOM_STEP);
+    }));
+    this.setCellZoom(this.cellZoom);
     this.bindGrid();
     this.renderGrid();
+  }
+
+  /** size of the cells (CSS zoom of the grid), remembered in this browser for every table */
+  private cellZoom = Number(localStorage.getItem(CELL_ZOOM_KEY)) || 1;
+
+  private setCellZoom(zoom: number, around?: { clientX: number; clientY: number }) {
+    const next = Math.min(CELL_ZOOM_MAX, Math.max(CELL_ZOOM_MIN, zoom));
+    const ratio = next / this.cellZoom;
+    const box = this.grid.getBoundingClientRect();
+    const pointerX = (around?.clientX ?? box.left) - box.left;
+    const pointerY = (around?.clientY ?? box.top) - box.top;
+    this.cellZoom = next;
+    this.grid.style.setProperty('--cell-zoom', String(next));
+    // keep the cell under the pointer where it is
+    this.grid.scrollLeft = (this.grid.scrollLeft + pointerX) * ratio - pointerX;
+    this.grid.scrollTop = (this.grid.scrollTop + pointerY) * ratio - pointerY;
+    localStorage.setItem(CELL_ZOOM_KEY, String(next));
+    const label = this.root.querySelector('[data-cell-zoom="reset"]');
+    if (label) label.textContent = `${Math.round(next * 100)}%`;
   }
 
   private group(name: string, ic: string, items: [string, string, string, string][]) {
@@ -611,7 +647,7 @@ export class TableEditor {
       origin.set(`${m[0]},${m[1]}`, m);
       for (let i = m[0]; i < m[0] + m[2]; i++) for (let j = m[1]; j < m[1] + m[3]; j++) if (i !== m[0] || j !== m[1]) covered.add(`${i},${j}`);
     }
-    let html = '<table aria-label="Table cells" class="grid-editor text-[12.5px] w-max min-w-full"><thead><tr><th class="sticky top-0 left-0 z-20 bg-ink-100 w-9 min-w-9"><span class="sr-only">Row</span></th>';
+    let html = '<table aria-label="Table cells" class="grid-editor text-[12.5px] w-max"><thead><tr><th class="sticky top-0 left-0 z-20 bg-ink-100 w-9 min-w-9"><span class="sr-only">Row</span></th>';
     for (let j = 0; j < w; j++) {
       html += `<th data-col="${j}" class="sticky top-0 z-10 h-6 px-2 text-[10.5px] font-semibold select-none bg-ink-100 text-ink-500 hover:bg-ink-200">${colName(j)}</th>`;
     }
@@ -681,6 +717,12 @@ export class TableEditor {
 
   private bindGrid() {
     const g = this.grid;
+    g.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.metaKey) return; // Ctrl+wheel and touchpad pinch size the cells, not the browser page
+      e.preventDefault();
+      const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 16 : e.deltaY;
+      this.setCellZoom(this.cellZoom * Math.exp(-pixels * 0.0025), { clientX: e.clientX, clientY: e.clientY });
+    }, { passive: false });
     g.addEventListener('mousedown', (e) => {
       const t = e.target as HTMLElement;
       const colTh = t.closest<HTMLElement>('th[data-col]'), rowTh = t.closest<HTMLElement>('th[data-row]');

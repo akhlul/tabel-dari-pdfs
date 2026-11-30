@@ -31,6 +31,7 @@ import Icon from '../components/Icon.astro';
 
     <!-- documents -->
     <section id="main-list" class="flex-1 min-w-0 overflow-y-auto bg-surface" aria-label="Documents">
+      <div id="pdfmissing" class="hidden"></div>
       <div class="sticky top-0 z-10 bg-surface/95 backdrop-blur-sm border-b border-ink-100 flex flex-wrap items-center gap-lg px-4 min-h-10 py-1">
         <nav id="crumbs" aria-label="Current category" class="flex flex-wrap items-center gap-sm text-[13px] text-ink-600"></nav>
         <span id="count" class="text-[12px] text-ink-500" aria-live="polite"></span>
@@ -485,6 +486,7 @@ import Icon from '../components/Icon.astro';
           <span class="chip border-ink-200 bg-ink-50 ${d.table_count ? 'text-ink-900' : 'text-ink-500'}">${plural(d.table_count ?? 0, 'table')}</span>
           ${d.valid_count ? `<a href="/tables?state=valid&docs=${d.id}" class="chip border-emerald-600/40 text-emerald-700 bg-surface hover:underline">${icon('flagOk', 'size-3')}${d.valid_count} valid</a>` : ''}
           ${jobBadge(d)}
+          ${d.has_pdf === false ? `<a href="/doc?id=${d.id}" class="chip border-amber-300 bg-amber-50 text-amber-800" title="The PDF file is missing (a data-only restore). Open the document to download it from BPS or upload it.">${icon('alert', 'size-3')}PDF missing</a>` : ''}
         </div>
       </div>
       <button data-kebab="${d.id}" class="btn-ghost btn-sm btn-icon shrink-0 text-ink-600" title="Actions (Menu key)" aria-haspopup="menu">${icon('kebab', 'size-4')}</button>
@@ -517,6 +519,27 @@ import Icon from '../components/Icon.astro';
       return;
     }
     const gs = groups(ds);
+    const missing = docs.filter((d) => d.has_pdf === false);
+    const banner = $('#pdfmissing');
+    banner.className = missing.length && canEdit() ? 'mx-4 mt-3 panel p-3 text-[12.5px] text-ink-800 flex flex-wrap items-center gap-lg' : 'hidden';
+    if (missing.length && canEdit()) {
+      const fromBps = missing.filter((d) => d.source === 'bps').length;
+      banner.innerHTML = `<span class="flex items-center gap-sm">${icon('alert', 'size-4 text-amber-600')}
+          <b class="font-semibold">${plural(missing.length, 'document')} without a PDF file</b> (restored from a data-only backup).</span>
+        <span class="flex-1"></span>
+        ${fromBps ? `<button id="get-missing" class="btn-line btn-sm" data-n="${fromBps}">${icon('download', 'size-3.5')}Download ${plural(fromBps, 'PDF')} from BPS</button>` : ''}
+        <button id="dismiss-missing" class="btn-ghost btn-sm">Not Now</button>`;
+      $('#get-missing')?.addEventListener('click', async (e) => {
+        const b = e.currentTarget as HTMLButtonElement;
+        b.disabled = true;
+        try {
+          const r = await api.downloadMissingPdfs(missing.filter((d) => d.source === 'bps').map((d) => d.id));
+          toast(`${plural(r.queued, 'PDF')} added to the queue.`, 'ok', { action: { label: 'Open Queue', run: () => { location.href = '/queue'; } } });
+          if (r.not_downloadable.length) toast(`${plural(r.not_downloadable.length, 'document')} must be uploaded by hand.`, 'info');
+        } catch (err: any) { toastError(err); b.disabled = false; }
+      });
+      $('#dismiss-missing')?.addEventListener('click', () => (banner.className = 'hidden'));
+    }
     list.innerHTML = gs.map((g) => `<section aria-label="${esc(catLabel(g.path))}">${groupHead(g.path, g.items.length)}${g.items.map(row).join('')}</section>`).join('');
   }
 

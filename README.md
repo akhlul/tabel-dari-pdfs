@@ -55,7 +55,14 @@ The library lives in the volume `tabel-data` mounted at `/data`; see `docker-com
 Everything (database: documents, tables, edits, flags, categories, history; plus the PDFs) goes into one `.zip`:
 
 - In the app: **Settings → Backup and Restore** (download with or without PDFs; restore by *adding* to the library or
-  *replacing* it; a replace first moves the current library to `data/backups/before-restore-<time>/`).
+  *replacing* it; a replace first moves the current library to `data/backups/before-restore-<time>/`). The download is
+  streamed as it is written: it starts at once, needs no copy of the .zip on the server, and the browser shows its
+  progress (only the consistent database snapshot is written to disk first, it is small).
+- A **data-only** backup restores every document with its tables, also when the PDF is not in the backup. Those
+  documents are marked *PDF missing*: the Library shows a banner with **Download N PDFs from BPS** (documents
+  imported from the BPS catalog are fetched again through the import queue), and a document without a PDF offers
+  *Download PDF from BPS* or *Upload PDF…* (uploaded documents can only be uploaded again). The PDF endpoint answers
+  `410` for such a document until its file is back.
 - API: `GET /api/backup?pdfs=true|false`, `POST /api/backup/restore` (multipart `file`, `mode=merge|replace`), `GET /api/backup/info`.
 - CLI: `cd backend && uv run python -m app.backup export [out.zip] [--no-pdfs]` / `... import file.zip --mode merge|replace`;
   in Docker `docker compose exec app python -m app.backup export` (written to `/data/backups/`, copy it out with `docker compose cp`).
@@ -68,16 +75,91 @@ as spreadsheets use the Excel / CSV / JSON exports.
 
 | id       | how |
 |----------|-----|
-| `auto`   | ruled tables from `lines`; a ruled frame around an open body is re-split with `stream`; then `stream` for the remaining borderless tables |
+| `auto`   | ruled tables from `lines`; a ruled frame around an open body is re-split with `stream`; then `stream` for the remaining borderless tables. Pages without a usable text layer are read with OCR first (see below) |
 | `lines`  | `page.find_tables(strategy="lines")` for the grid; cell text from our own word index |
-| `stream` | borderless tables: words → lines → column bands from numeric rows, with header/caption/footer detection |
+| `stream` | borderless tables: words → lines → column bands from numeric rows (or from the "(1) (2) (3)" column-number row), with header/caption/footer detection |
 | `text`   | pdfspine's built-in `text` strategy, unmodified, for comparison |
-| `tatr`   | Table Transformer via pdfspine (`strategy="vision", backend="tatr"`), **not enabled yet** |
+| `tatr`   | Table Transformer via pdfspine (`strategy="vision", backend="tatr"`), shown only when torch + transformers are installed |
 
 The word index (`words.py`) fixes two problems in BPS PDFs:
 
 - **fake-bold shadow glyphs**, which would otherwise read "6.342" as "66..334422";
 - **rotated watermarks**, which are dropped.
+
+`stream` details that matter for BPS tables (`stream.py`):
+
+- **Column-number row as column guide.** When the "(1) (2) … (n)" row shows more columns than the white space does
+  (crowded tables, typewriter scans), its positions become the columns; boundaries go where the fewest numbers
+  overlap, and numbers are assigned whole ("1 590  2 726" → `1 590 | 2 726`; space-separated thousands are kept
+  together). Printed numbering is trusted as it is (a continued table may number its columns (1) (4) (5)).
+- **Header laid out like the PDF** (`stream._header_layout`): the header lines are cut into cells where the gap is
+  wider than a word space, lines stacked on one centre form one cell ("Motor / Tempel"), a cell spans the
+  columns under it while it stays centred over sub-headers ("Perahu tanpa Motor" over (2)–(5)), and fills the
+  header height when nothing is above or below it ("Kabupaten / Kota"). The result is stored as merged cells, as
+  ruled tables already were; *Unmerge* and *Reset* work as for any merge.
+- **Rows of "-" only** continue a table instead of ending it, and a total block set off by a rule ("Jumlah / Total"
+  + year rows) stays with its table. "Bersambung / Continued" and the running footer ("140 … Dalam Angka 1998")
+  end it.
+- **Captions** ("Tabel : 5.5.6.", "Lanjutan Tabel. 4.1.36.", "Sambungan Tabel 7.5", a "Tabel / Table" label column with
+  the number at either end of the title, title lines set above a centred label) are all read by
+  `extract._caption_block`. Framed chapter openers ("BAB 9 | CHAPTER") are not tables.
+
+### Sideways and upside-down pages
+
+Some pages are typeset turned by 90° (wide tables in the "Proyeksi Penduduk" books) or 180°. The direction of
+their text says which way. `pagerotate.detect` counts the characters running up (dir 0,-1), down (0,1), left
+(-1,0) and right (1,0) on each page; a page whose text mostly runs sideways is shown and read turned 90° or 270°
+(backwards: 180°). The result is stored in `documents.page_rotations` (computed once per document, then cached).
+
+- The **viewer** draws the page upright (canvas, text layer, table boxes, drawing and moving boxes all mapped
+  through the rotation, so what you see is what the extraction reads).
+- **Extraction** sets the rotation on the page, reads it upright, and maps table boxes back to the page as
+  stored. Their engine ends in `+rotated`.
+- **Snapshots** (`/api/tables/{id}/snapshot.png`) are rendered upright too.
+- **Rotate Page** (PDF toolbar) turns the page 90° clockwise when the detection is wrong; Shift+click goes back
+  to the detected rotation. The choice is kept per document (`documents.page_rotation_overrides`). After turning
+  a page, use *Extract This Page* to read its tables upright.
+
+`POST /api/documents/{id}/page-rotation {page, rotation: 0|90|180|270|"auto"}` does the same over the API.
+
+### OCR (scans and text drawn as outlines)
+
+A page whose text layer is (almost) empty while an image covers it, or many shapes are drawn on it, is read with
+pdfspine's built-in PaddleOCR (`ocr_words`, 300 dpi, ~5 s a page on 6 cores) and then by `stream` (OCR boxes are
+approximate, so the drawn grid is not used). The resulting tables have the engine `ocr+stream`. OCR fixes digits read
+as letters ("1O" → 10, "I9" → 19), splits tokens it glued over a column boundary ("3362" → `336 | 2…`), and drops
+the typewriter column separators (":") and pieces of the "lampung.bps.go.id" watermark. Sparse tables are accepted
+on OCR pages, because OCR misses many "-" marks. In the 2012–2013 editions the "Tabel / Table 5.1.14" label is drawn as curves; when such shapes sit
+next to an untitled table's caption, that page is OCR'd once to read the number.
+
+Scans of wide tables that lie sideways (10–35% of the pages in the 1970–1980 editions) are recognised from the
+page image (`words.sideways`: text lines run across the columns), read turned by 90° (or 270°, whichever gives
+more numbers), and the table boxes are turned back onto the page; their engine ends in `+turned`.
+
+`OCR=off` in `.env` turns all of this off. Known limits: PaddleOCR misses many lone "-" marks and single digits on
+sparse typewriter pages, and confuses similar glyphs ("5"/"n", "911"/"91").
+
+Accuracy on hand-checked pages from Lampung Dalam Angka 1986–2026 (20 pages: 13 text, 2 typewriter scans, 2 pages
+with outlined text, 1 page whose text pdfspine renders white, 4 pages without tables; 255 rows):
+
+```
+                       auto     tatr     onnx    image (pdfspine find_image_tables)
+row exact              82.4%    60.9%    48.0%    6.6%
+values in own cell     94.3%    66.8%    65.9%   31.9%
+titles                 15/15     6/15     0/15    0/15
+false-pos tables          0        4        0       4
+```
+
+On all 56 editions (1970–2026, 32,600 pages) these changes took the library from 13,598 to 27,243 tables:
+the 27 scanned editions went from 0 to about 14,500 tables, and the 2024 edition from 360 to 623. Over the same run,
+tables with a title went from 10,738 to 21,337, and in the 1998–2011 editions cells holding several values fell from
+6,200 to about 830. Scanned tables still need review: crowded typewriter tables come out with some values misread
+or in the wrong column.
+
+On the 13 text pages `auto` is exact on every row; the misses are on OCR pages. `tatr` / `onnx` work from the
+rendered page and fail where pdfspine renders text invisible (the 2018–2019 editions print most tables in a colour
+pdfspine paints white). `mise run score:lda -- --engines auto,tatr,onnx,image` (the editions must be in the library;
+ground truth in `backend/scripts/groundtruth/lampung-dalam-angka.json`).
 
 Accuracy, measured against the old project's hand-checked ground truth (4 PDFs, 164 pages, 351 rows):
 
@@ -94,6 +176,20 @@ total time            ~1.8 s   ~1.6 s   ~1.2 s
 ```bash
 mise run score -- --gt ../../pdf-table-viewer/groundtruth ../../pdf-table-viewer/*.pdf --verbose
 ```
+
+### Cell text: Indonesian only, numbers without thousands separators
+
+- **Numbers** are stored without a thousands separator: "4 000", "4.000" → `4000`, "1 502 800,00" → `1502800,00`
+  (`quality.remove_thousands_separators`). The decimal mark stays. A dot or comma is only removed when the
+  table's numbers show which one is the decimal mark, and only from correctly grouped numbers, so two values
+  stuck in one cell ("0 0 21 21") stay visible for review.
+- **Indonesian only** (`language.py`): BPS tables are bilingual. In born-digital books the English text is set in
+  its own font (often the italic): a font whose words are mostly common English words, on a page that also has a
+  mostly Indonesian font, is English. Its words are still used to find tables and captions (the layout stays the
+  same) but are left out of cells, titles and notes. Where the fonts do not tell (scans, or both languages in one
+  font) the English part of "Jumlah / Total" and header cells such as "Bulan Month" or "Country of Destination" are
+  dropped by a word list. Numbers are never dropped, and words on the Indonesian list never count as English.
+  `TABLE_TEXT_LANGUAGE=both` in `.env` keeps the English text (re-extract to apply).
 
 ### Enabling Table Transformer later
 
@@ -146,11 +242,20 @@ The engine then appears automatically in the UI. Pre-fetching the two pinned mod
 - The workspace has four panes: the **table list**, the **PDF** with a page rail (page numbers and the number of
   tables on each page; green = one of them is valid), the **details** of the open table (flag, title, notes, who
   validated it and when) and the **cells** below.
+- **Zoom**: the PDF zooms with the − / + buttons, the `-` / `+` keys, and Ctrl+wheel or a touchpad pinch over the
+  PDF; the spot under the pointer stays in place, pages scale at once and are drawn sharp when zooming stops. Click
+  the percentage to fit the width. The cells have their own size control (− 100% +, bottom right, or Ctrl+wheel
+  over the cells), remembered in the browser. The table keeps its own column widths; the rest of the pane is grey.
+- The PDF is loaded in 1 MB parts (BPS PDFs list every page's content in each page, so small parts mean many
+  round trips) and kept by the browser for a week. pdf.js gets its decoders and fonts from `/pdfjs/`
+  (`astro.config.mjs` copies them from `pdfjs-dist`); without the JBIG2 decoder the scanned books show white pages.
+  `bun tests/viewer-timing.ts DOC_ID TABLE_ID` measures opening and zooming (needs Playwright's Chromium).
 - **Decimal** (cells toolbar): *Auto* shows what it detected and why ("Auto: comma · 1.234,5 · detected from 55
   numbers"); orange "not sure" means only ambiguous numbers like 1.234 were found, so choose Comma or Dot.
   ![Layout presets](docs/screenshots/layout-presets.png)
 
-- **Layout** (next to *Export*) offers four presets: *Standard (3-Column)*, *Viewer Left (Stacked Right)*,
+- **Layout** (next to *Export*) offers five presets: *Standard (3-Column)*, *Editor Right (3-Column)* (list · PDF · details above the
+  cells), *Viewer Left (Stacked Right)*,
   *Viewer Left (Right Tabs)*, *List Left (Viewer/Editor Tabs)*, plus *Single Pane (Focus Mode)* (`F`).
   - Drag a divider to resize it; double-click a divider to reset.
   - Double-click a table in the list to bring the editor tab forward.
@@ -261,6 +366,8 @@ GET  /api/queue?status=active|done|error|cancelled|all&source=&by=     GET /api/
 POST /api/queue/imports {items:[{kind,id,domain,lang,extract,title?}]}   POST /api/queue/imports/{id}/cancel|retry|move {to:up|top}
 DELETE /api/queue/imports/{id}  POST /api/queue/jobs/{id}/retry  DELETE /api/queue/jobs/{id}  POST /api/queue/pause {paused}  POST /api/queue/clear
 GET  /api/documents             POST /api/documents (multipart file, extract, year, tags=[json], category=[json])
+POST /api/documents/{id}/pdf (multipart file)     POST /api/documents/download-missing-pdfs {ids?}
+POST /api/documents/{id}/page-rotation {page, rotation: 0|90|180|270|"auto"}
 GET  /api/documents/{id}        PATCH {title?,category?,year?,tags?}  DELETE ...   /pdf   /thumb
 POST /api/documents/move        {ids,category}        POST /api/documents/{id}/auto-category
 POST /api/categories/rename     {path,to}             (rename / move a category with everything below it; to=[] = uncategorise)

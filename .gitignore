@@ -15,6 +15,7 @@ __pycache__/
 frontend/node_modules/
 frontend/dist/
 frontend/.astro/
+frontend/public/pdfjs/
 
 .DS_Store
 .idea/

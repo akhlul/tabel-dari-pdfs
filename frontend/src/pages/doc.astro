@@ -80,6 +80,7 @@ import Icon from '../components/Icon.astro';
         <span class="w-px h-5 bg-ink-200 mx-1" role="separator"></span>
         <button id="draw" data-need="editor" class="btn-line btn-sm" title="Drag a rectangle over a table to extract only that area (R)"><Icon name="crop" class="size-3.5" /><span id="drawlabel">Draw Area</span></button>
         <button id="seltext" class="btn-ghost btn-sm" title="Select and copy text, also inside table areas (T)"><Icon name="textCursor" class="size-3.5" /><span id="seltextlabel" class="hidden @2xl:inline">Select Text</span></button>
+        <button id="rotatepage" data-need="editor" class="btn-ghost btn-sm" title="Turn this page 90° clockwise, for a table printed sideways (Shift+click: back to the detected rotation)"><Icon name="rotate" class="size-3.5" /><span class="hidden @3xl:inline">Rotate Page</span><span class="@3xl:hidden">Rotate</span></button>
         <button id="pagex" data-need="editor" class="btn-ghost btn-sm" title="Run extraction again on the page shown"><Icon name="reset" class="size-3.5" /><span class="hidden @3xl:inline">Extract This Page</span><span class="@3xl:hidden">This Page</span></button>
         <label class="ml-auto flex items-center gap-md text-[12px] text-ink-600 pr-1 whitespace-nowrap" title="Show the table areas on the PDF">
           <input id="boxes" type="checkbox" checked class="accent-brand-700" aria-label="Show areas" /><span class="hidden @2xl:inline">Show areas</span>
@@ -175,13 +176,13 @@ import Icon from '../components/Icon.astro';
 
 <script>
   import { api, ApiError, ENGINE_NAME, type BBox, type Doc, type Engine, type Job, type State, type JoinMode, type Table, type TablePatch } from '../lib/api';
-  import { PdfViewer } from '../lib/viewer';
+  import { PdfViewer, ZOOM_STEP } from '../lib/viewer';
   import { TableEditor, type EditorChange } from '../lib/editor';
   import { $, esc, h, ago, toast, toastError, plural, fmtBytes, fmtDate, parsePages, debounce, confirmDialog, initMenus, KIND_LABEL, contextMenu, isMenuKey, type MenuItem } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { Layout, LAYOUTS, type PaneId } from '../lib/layout';
   import { getSettings } from '../lib/settings';
-  import { canEdit, me } from '../lib/auth';
+  import { canEdit, loginUrl, me } from '../lib/auth';
 
   const params = new URLSearchParams(location.search);
   const id = params.get('id');
@@ -213,6 +214,7 @@ import Icon from '../components/Icon.astro';
     onBoxChange: (tid, bbox) => boxChanged(tid, bbox),
     onPart: (tid, k) => revealPart(tid, k),
     onPage: (p) => { $<HTMLInputElement>('#pgin').value = String(p); markRail(); layout?.refreshTabs(); saveDocState(); if (filt.page) renderList(); },
+    onZoom: (zoom) => { $('#zlabel').textContent = `${Math.round(zoom * 100)}%`; saveDocState(); },
   });
   const layout = new Layout($('#work'), { A: $('#paneA'), B: $('#paneB'), M: $('#paneM'), G: $('#paneG') }, (p) => {
     if (p === 'A') return `PDF${doc ? ` · p${viewer.current}` : ''}`;
@@ -225,6 +227,7 @@ import Icon from '../components/Icon.astro';
   const LAYOUT_ICON: Record<string, string> = {
     standard: '<rect class="f" x="3" y="3" width="8" height="20"/><rect class="f" x="13" y="3" width="12" height="20"/><rect class="f" x="27" y="3" width="8" height="20"/>',
     stacked: '<rect class="f" x="3" y="3" width="18" height="20"/><rect class="f" x="23" y="3" width="12" height="9"/><rect class="f" x="23" y="14" width="12" height="9"/>',
+    'editor-right': '<rect class="f" x="3" y="3" width="7" height="20"/><path d="M4.5 7h4M4.5 11h4M4.5 15h4M4.5 19h4"/><rect class="f" x="12" y="3" width="11" height="20"/><rect class="f" x="25" y="3" width="10" height="6"/><rect class="f" x="25" y="11" width="10" height="12"/><path d="M25 15h10M25 19h10M30 11v12"/>',
     'right-tabs': '<rect class="f" x="3" y="3" width="18" height="20"/><path d="M23 7V3h5v4"/><rect class="f" x="23" y="7" width="12" height="16"/>',
     'list-tabs': '<rect class="f" x="3" y="3" width="9" height="20"/><path d="M5 7h5M5 11h5M5 15h5M5 19h5"/><path d="M14 7V3h6v4"/><rect class="f" x="14" y="7" width="21" height="16"/>',
   };
@@ -759,7 +762,7 @@ import Icon from '../components/Icon.astro';
 
   /** "Tabel 1.1.1 ..." / "Lanjutan Tabel/Continued Table 1.1.1" -> "1.1.1" */
   const tableNo = (title: string) => /\b(?:tabel|table|lampiran|appendix)\s*(\d+(?:\.\d+)*|[IVX]+\b)/i.exec(title)?.[1] ?? '';
-  const isLanjutan = (title: string) => /^(?:lanjutan|continued)\b/i.test(title);
+  const isLanjutan = (title: string) => /^(?:lanjutan|sambungan|continued)\b/i.test(title);
   const labelKey = (c: string | undefined) => (c ?? '').replace(/\s+/g, '').toLowerCase();
   /** same row labels (first column), other columns: the table continues to the right (mirrors the backend) */
   function sideBySide(a: Table, b: Table) {
@@ -1108,13 +1111,56 @@ import Icon from '../components/Icon.astro';
     $('#drawhint').classList.toggle('hidden', !on);
   }
 
+  /** The PDF file is gone (a data-only restore): offer to fetch it from BPS again, or upload it. */
+  function showMissingPdf() {
+    const fromBps = doc?.source === 'bps';
+    $('#pdfhost').innerHTML = `<div class="panel p-6 mt-10 max-w-[30rem] text-[13px] text-ink-800">
+      <div class="flex items-start gap-md"><span class="text-amber-600">${icon('alert', 'size-5')}</span>
+        <div><p class="font-semibold text-ink-900">This document has no PDF file</p>
+        <p class="text-ink-600 mt-1">It was restored from a backup without PDFs. The tables are here;
+        ${fromBps ? 'download the PDF from BPS again, or upload the file.' : 'upload the PDF file again.'}</p></div></div>
+      <div class="mt-4 flex flex-wrap gap-lg">
+        ${fromBps ? `<button id="getpdf" class="btn-primary" data-need="editor">${icon('download', 'size-4')}Download PDF from BPS</button>` : ''}
+        <button id="putpdf" class="btn-line" data-need="editor">${icon('upload', 'size-4')}Upload PDF…</button>
+        <input id="putpdffile" type="file" accept="application/pdf,.pdf" class="hidden" />
+      </div></div>`;
+    $('#getpdf')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget as HTMLButtonElement;
+      b.disabled = true;
+      try {
+        const r = await api.downloadMissingPdfs([doc!.id]);
+        if (r.queued) toast('Added to the queue: the PDF is downloaded from BPS.', 'ok', { action: { label: 'Open Queue', run: () => { location.href = '/queue'; } } });
+        else toast('This document cannot be downloaded from BPS: upload the PDF file instead.', 'info');
+      } catch (err: any) { toastError(err); b.disabled = false; }
+    });
+    const pick = $<HTMLInputElement>('#putpdffile');
+    $('#putpdf')?.addEventListener('click', () => pick.click());
+    pick.addEventListener('change', async () => {
+      const file = pick.files?.[0];
+      if (!file) return;
+      try {
+        await api.uploadDocumentPdf(doc!.id, file);
+        toast('PDF uploaded', 'ok');
+        setTimeout(() => location.reload(), 600);
+      } catch (err: any) { toastError(err); }
+    });
+  }
+
   // ------------------------------------------------------------ init
   async function init() {
     try {
       [doc, engines] = await Promise.all([api.document(id!), api.engines()]);
     } catch (e: any) {
-      $('#pdfhost').innerHTML = `<div class="panel p-8 text-center text-[13px] mt-10 max-w-[28rem]"><p class="text-red-700">${esc(e.message)}</p>
-        <div class="mt-4 flex justify-center gap-lg"><button class="btn-primary" onclick="location.reload()">Retry</button><a class="btn-line" href="/">Back to Library</a></div></div>`;
+      // visitors only see documents with tables flagged valid: say so instead of "not found"
+      const guest = !(await me()).user;
+      const msg = guest
+        ? 'This document has no tables marked valid yet. Log in to see all its tables.'
+        : e.message;
+      const action = guest
+        ? `<a class="btn-primary" href="${esc(loginUrl())}">Log In</a>`
+        : `<button class="btn-primary" onclick="location.reload()">Retry</button>`;
+      $('#pdfhost').innerHTML = `<div class="panel p-8 text-center text-[13px] mt-10 max-w-[28rem]"><p class="${guest ? 'text-ink-700' : 'text-red-700'}">${esc(msg)}</p>
+        <div class="mt-4 flex justify-center gap-lg">${action}<a class="btn-line" href="/">Back to Library</a></div></div>`;
       return;
     }
     document.title = `${doc.title} · Tabel dari PDF`;
@@ -1138,10 +1184,10 @@ import Icon from '../components/Icon.astro';
 
     tables = await api.tables(doc.id);
     refresh();
-    await viewer.load(api.pdfUrl(doc.id), doc.pages);
+    if (doc.has_pdf === false) showMissingPdf();
+    else await viewer.load(api.pdfUrl(doc.id), doc.pages, doc.rotations ?? []);
     const saved = JSON.parse(localStorage.getItem(stateKey()) ?? 'null') as { table: string | null; page: number; zoom: number | null } | null;
     if (saved?.zoom) viewer.setZoom(saved.zoom);
-    $('#zlabel').textContent = `${Math.round(viewer.zoom * 100)}%`;
 
     // deep link from the Tables view: ?table=ID, otherwise the last table / page of this document
     const want = params.get('table') ?? (params.get('page') ? null : saved?.table ?? null);
@@ -1193,6 +1239,18 @@ import Icon from '../components/Icon.astro';
     catch (e: any) { $('#pages').focus(); return toast(e.message, 'error'); }
     runJob(pages);
   });
+  $('#rotatepage').addEventListener('click', async (e) => {
+    if (!doc) return;
+    const page = viewer.current;
+    const current = doc.rotations?.[page - 1] ?? 0;
+    const next = (e.shiftKey ? 'auto' : (((current + 90) % 360) as 0 | 90 | 180 | 270));
+    try {
+      const r = await api.rotatePage(doc.id, page, next);
+      doc.rotations = r.rotations;
+      viewer.setPageRotation(page, r.rotation);
+      toast(`Page ${page} turned by ${r.rotation}°${next === 'auto' ? ' (detected rotation)' : ''}. Extract This Page to read its tables upright.`);
+    } catch (err: any) { toastError(err); }
+  });
   $('#pagex').addEventListener('click', () => runJob([viewer.current]));
   $('#jobcancel').addEventListener('click', () => job && api.cancelJob(job.id));
   $('#title').addEventListener('change', async () => {
@@ -1203,11 +1261,9 @@ import Icon from '../components/Icon.astro';
   });
   $('#title').addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') (e.target as HTMLElement).blur(); });
 
-  const zoomLabel = () => { $('#zlabel').textContent = `${Math.round(viewer.zoom * 100)}%`; saveDocState(); };
-  $('#zin').addEventListener('click', () => { viewer.setZoom(viewer.zoom * 1.2); zoomLabel(); });
-  $('#zout').addEventListener('click', () => { viewer.setZoom(viewer.zoom / 1.2); zoomLabel(); });
-  $('#zlabel').addEventListener('click', () => { viewer.fitWidth(); zoomLabel(); });
-  new ResizeObserver(zoomLabel).observe($('#scroller'));
+  $('#zin').addEventListener('click', () => viewer.setZoom(viewer.zoom * ZOOM_STEP));
+  $('#zout').addEventListener('click', () => viewer.setZoom(viewer.zoom / ZOOM_STEP));
+  $('#zlabel').addEventListener('click', () => viewer.fitWidth());
   $('#pgin').addEventListener('change', () => viewer.scrollToPage(Math.max(1, Math.min(doc.page_count, +$<HTMLInputElement>('#pgin').value || 1))));
   $('#draw').addEventListener('click', () => setDraw(!viewer.drawMode));
   $('#seltext').addEventListener('click', () => setTextMode(!viewer.textMode));
@@ -1347,8 +1403,8 @@ import Icon from '../components/Icon.astro';
     else if (!e.ctrlKey && !e.metaKey && (e.key === 't' || e.key === 'T')) setTextMode(!viewer.textMode);
     else if (e.key === 'Escape') { setDraw(false); setTextMode(false); }
     else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) layout.setFocusMode(!layout.focusMode);
-    else if (e.key === '+' || e.key === '=') { viewer.setZoom(viewer.zoom * 1.2); zoomLabel(); }
-    else if (e.key === '-') { viewer.setZoom(viewer.zoom / 1.2); zoomLabel(); }
+    else if (e.key === '+' || e.key === '=') viewer.setZoom(viewer.zoom * ZOOM_STEP);
+    else if (e.key === '-') viewer.setZoom(viewer.zoom / ZOOM_STEP);
     else if (selected && canEdit() && !e.ctrlKey && !e.altKey && (e.key === 'v' || e.key === 'x')) { const s = cur()?.status; const want = e.key === 'v' ? 'valid' : 'invalid'; setFlag(s === want ? 'none' : want); }
     else if (selected && canEdit() && e.key === 'Delete' && !t.closest('#tlist')) { const c = cur(); if (c && !c.deleted) deleteTable(c); }
     else if (e.key === 'j' || e.key === 'k') {

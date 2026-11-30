@@ -19,13 +19,16 @@ CLI (also inside Docker: docker compose exec app python -m app.backup ...):
 
 from __future__ import annotations
 
+import io
 import json
+import queue
 import shutil
 import sqlite3
 import tempfile
 import threading
 import time
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 
 from . import db
@@ -61,31 +64,84 @@ def info() -> dict:
 
 # ---------------------------------------------------------------- export
 
+def _snapshot_db(tmp: Path) -> tuple[Path, list[str], dict, dict]:
+    """A consistent copy of the database (small: the PDFs are not in it), the document ids, the counts and the
+    manifest of the backup being written."""
+    snap = tmp / "library.db"
+    with db.db() as con:
+        dst = sqlite3.connect(snap)
+        con.backup(dst)  # consistent even while other requests write
+        dst.execute("PRAGMA journal_mode=DELETE")
+        dst.close()
+        ids = [r[0] for r in con.execute("SELECT id FROM documents")]
+        counts = _counts(con)
+    manifest = {"format": FORMAT, "version": VERSION, "created_at": time.time(), "counts": counts}
+    return snap, ids, counts, manifest
+
+
+def _write_zip(z: zipfile.ZipFile, snap: Path, ids: list[str], manifest: dict, *, pdfs: bool) -> None:
+    manifest = manifest | {"pdfs": pdfs}
+    z.writestr("manifest.json", json.dumps(manifest, indent=2))
+    z.write(snap, "library.db")
+    if pdfs:
+        for doc_id in ids:
+            for name in DOC_FILES:
+                f = DOCS_DIR / doc_id / name
+                if f.exists():  # PDFs / PNGs are compressed already
+                    z.write(f, f"docs/{doc_id}/{name}", compress_type=zipfile.ZIP_STORED)
+
+
 def export_zip(out: Path, *, pdfs: bool = True) -> dict:
-    """Write a backup to `out`; returns the manifest."""
+    """Write a backup to `out`; returns the manifest. (The CLI uses this; the app streams instead.)"""
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DATA_DIR) as tmp:
-        snap = Path(tmp) / "library.db"
-        with db.db() as con:
-            dst = sqlite3.connect(snap)
-            con.backup(dst)  # consistent even while other requests write
-            dst.execute("PRAGMA journal_mode=DELETE")
-            dst.close()
-            ids = [r[0] for r in con.execute("SELECT id FROM documents")]
-            counts = _counts(con)
-        manifest = {"format": FORMAT, "version": VERSION, "created_at": time.time(), "counts": counts, "pdfs": pdfs}
+        snap, ids, _, manifest = _snapshot_db(Path(tmp))
         part = out.with_suffix(out.suffix + ".part")
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
-            z.writestr("manifest.json", json.dumps(manifest, indent=2))
-            z.write(snap, "library.db")
-            if pdfs:
-                for doc_id in ids:
-                    for name in DOC_FILES:
-                        f = DOCS_DIR / doc_id / name
-                        if f.exists():  # PDFs / PNGs are compressed already
-                            z.write(f, f"docs/{doc_id}/{name}", compress_type=zipfile.ZIP_STORED)
+            _write_zip(z, snap, ids, manifest, pdfs=pdfs)
         part.replace(out)
-    return manifest
+    return manifest | {"pdfs": pdfs}
+
+
+class _ChunkWriter(io.RawIOBase):
+    """A write-only file object that hands every chunk to a queue: zipfile sees a stream, the response sends
+    the chunks as they are written (no .zip of 1 GB on disk first)."""
+
+    def __init__(self) -> None:
+        self.chunks: queue.Queue[bytes | None] = queue.Queue(maxsize=8)
+
+    def writable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return False
+
+    def write(self, b) -> int:  # type: ignore[override]
+        self.chunks.put(bytes(b))
+        return len(b)
+
+
+def stream_zip(*, pdfs: bool = True) -> Iterator[bytes]:
+    """The backup as a stream of bytes: the download starts at once and the browser shows its progress.
+    Only the database snapshot is written to disk first (it must be consistent); the PDFs are read from the
+    library and sent as they are zipped."""
+    tmp = tempfile.TemporaryDirectory(dir=DATA_DIR)
+    try:
+        snap, ids, _, manifest = _snapshot_db(Path(tmp.name))
+        writer = _ChunkWriter()
+
+        def produce() -> None:
+            try:
+                with zipfile.ZipFile(writer, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+                    _write_zip(z, snap, ids, manifest, pdfs=pdfs)
+            finally:
+                writer.chunks.put(None)
+
+        threading.Thread(target=produce, name="backup-stream", daemon=True).start()
+        while (chunk := writer.chunks.get()) is not None:
+            yield chunk
+    finally:
+        tmp.cleanup()
 
 
 def backup_name() -> str:
@@ -204,18 +260,17 @@ def _replace(manifest: dict, dbf: Path, z: zipfile.ZipFile, tmp: Path) -> dict:
 
 
 def _merge(manifest: dict, dbf: Path, z: zipfile.ZipFile) -> dict:
-    names = set(z.namelist())
     with db.db() as con:
         con.execute("ATTACH DATABASE ? AS b", (str(dbf),))
         try:
             here_ids = {r[0] for r in con.execute("SELECT id FROM main.documents")}
             here_sha = {r[0] for r in con.execute("SELECT sha256 FROM main.documents")}
-            add, skipped_same, skipped_nopdf = [], 0, 0
+            # a document whose PDF is missing (a data-only backup) is added too: its tables are worth having,
+            # and the PDF can be fetched from BPS again or uploaded later (it is marked "PDF missing")
+            add, skipped_same = [], 0
             for r in con.execute("SELECT id, sha256 FROM b.documents WHERE deleted_at IS NULL"):
                 if r[0] in here_ids or r[1] in here_sha:
                     skipped_same += 1
-                elif f"docs/{r[0]}/source.pdf" not in names and not (DOCS_DIR / r[0] / "source.pdf").exists():
-                    skipped_nopdf += 1
                 else:
                     add.append(r[0])
             n_tables = 0
@@ -245,8 +300,9 @@ def _merge(manifest: dict, dbf: Path, z: zipfile.ZipFile) -> dict:
         _extract_docs(z, set(add), DOCS_DIR)
     with db.db() as con:
         counts = _counts(con)
+    missing = sum(1 for doc_id in add if not (DOCS_DIR / doc_id / "source.pdf").exists())
     return {"mode": "merge", "added_documents": len(add), "added_tables": n_tables,
-            "skipped_existing": skipped_same, "skipped_without_pdf": skipped_nopdf, "counts": counts}
+            "skipped_existing": skipped_same, "missing_pdfs": missing, "counts": counts}
 
 
 # ---------------------------------------------------------------- CLI

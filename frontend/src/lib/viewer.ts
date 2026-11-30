@@ -6,6 +6,19 @@ import { esc } from './ui';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
+/** pdf.js run-time assets, copied to /pdfjs/ by astro.config.mjs. Without the wasm decoders, JBIG2 scans
+ *  (most BPS books before 1998) are drawn as white pages. */
+const PDFJS_ASSETS = new URL('/pdfjs/', location.href).href;
+const PDFJS_ASSET_OPTIONS = {
+  wasmUrl: `${PDFJS_ASSETS}wasm/`,
+  standardFontDataUrl: `${PDFJS_ASSETS}standard_fonts/`,
+  cMapUrl: `${PDFJS_ASSETS}cmaps/`,
+  iccUrl: `${PDFJS_ASSETS}iccs/`,
+};
+/** BPS PDFs list every page's content in each page's resources, so one page needs many parts of the file:
+ *  fewer, larger range requests (default 64 KB) save round trips on a remote server */
+const PDF_RANGE_CHUNK_BYTES = 1 << 20;
+
 type PDFDoc = Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>;
 
 interface PageView {
@@ -16,8 +29,12 @@ interface PageView {
   text: HTMLDivElement;
   textState: 'none' | 'loading' | 'done';
   overlay: HTMLDivElement;
-  w: number; // points
+  w: number; // points, page as stored (unrotated)
   h: number;
+  /** clockwise rotation (0/90/180/270) used to show the page upright */
+  rotation: number;
+  dw: number; // points as shown (w/h swapped for 90° and 270°)
+  dh: number;
   renderedAt: number; // zoom value it was rendered at; 0 = not rendered
   task: { cancel(): void; promise: Promise<unknown> } | null;
 }
@@ -30,7 +47,14 @@ export interface ViewerEvents {
   onPart?: (tableId: string, part: number) => void;
   onRegion?: (page: number, bbox: BBox) => void;
   onPage?: (page: number) => void;
+  /** the zoom changed (buttons, keys, Ctrl+wheel, pinch, fit to width) */
+  onZoom?: (zoom: number) => void;
 }
+
+/** zoom step of the buttons and the +/- keys */
+export const ZOOM_STEP = 1.15;
+/** after the last zoom change, wait this long before drawing pages sharp again (pages scale instantly) */
+const REDRAW_AFTER_ZOOM_MS = 180;
 
 /** Continuous-scroll PDF viewer with table bounding-box overlays and region drawing. */
 export class PdfViewer {
@@ -51,6 +75,7 @@ export class PdfViewer {
   private visible = new Set<number>();
   private queue: number[] = [];
   private rendering = 0;
+  private redrawAfterZoomTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private scroller: HTMLElement, private host: HTMLElement, private ev: ViewerEvents = {}) {
     this.io = new IntersectionObserver((entries) => {
@@ -61,19 +86,65 @@ export class PdfViewer {
       this.schedule();
     }, { root: scroller, rootMargin: '800px 0px' });
     scroller.addEventListener('scroll', () => this.trackPage(), { passive: true });
+    // Ctrl+wheel and touchpad pinch (sent as Ctrl+wheel) zoom the PDF around the pointer, not the browser page
+    scroller.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 16 : e.deltaY;
+      this.setZoom(this.zoom * Math.exp(-pixels * 0.0025), false, { clientX: e.clientX, clientY: e.clientY });
+    }, { passive: false });
     new ResizeObserver(() => { if (this.fit) this.fitWidth(); }).observe(scroller);
   }
 
-  async load(url: string, sizes: [number, number][]) {
+  async load(url: string, sizes: [number, number][], rotations: number[] = []) {
     this.host.innerHTML = '';
-    this.pages = sizes.map(([w, h], i) => this.makePage(i + 1, w, h));
+    this.pages = sizes.map(([w, h], i) => this.makePage(i + 1, w, h, rotations[i] ?? 0));
     this.fitWidth();
     this.drawBoxes();
-    this.pdf = await pdfjs.getDocument({ url }).promise;
+    this.pdf = await pdfjs.getDocument({ url, rangeChunkSize: PDF_RANGE_CHUNK_BYTES, ...PDFJS_ASSET_OPTIONS }).promise;
     this.schedule();
   }
 
-  private makePage(n: number, w: number, h: number): PageView {
+  /** a point of the page as stored, in the coordinates of the page as shown */
+  private static turnedPoint(x: number, y: number, rotation: number, w: number, h: number): [number, number] {
+    switch (((rotation % 360) + 360) % 360) {
+      case 90: return [h - y, x];
+      case 180: return [w - x, h - y];
+      case 270: return [y, w - x];
+      default: return [x, y];
+    }
+  }
+
+  /** the inverse: a point of the page as shown, in the coordinates of the page as stored */
+  private static unturnedPoint(x: number, y: number, rotation: number, w: number, h: number): [number, number] {
+    switch (((rotation % 360) + 360) % 360) {
+      case 90: return [y, h - x];
+      case 180: return [w - x, h - y];
+      case 270: return [w - y, x];
+      default: return [x, y];
+    }
+  }
+
+  /** the page-space delta for a pointer delta on the turned page */
+  private static turnedDelta(dx: number, dy: number, rotation: number): [number, number] {
+    switch (((rotation % 360) + 360) % 360) {
+      case 90: return [dy, -dx];
+      case 180: return [-dx, -dy];
+      case 270: return [-dy, dx];
+      default: return [dx, dy];
+    }
+  }
+
+  /** a stored bbox as shown on the (possibly turned) page */
+  private static shownBox(pv: PageView, bbox: BBox): BBox {
+    const [x0, y0, x1, y1] = bbox;
+    const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]
+      .map(([x, y]) => PdfViewer.turnedPoint(x!, y!, pv.rotation, pv.w, pv.h));
+    const xs = corners.map((c) => c[0]!), ys = corners.map((c) => c[1]!);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  }
+
+  private makePage(n: number, w: number, h: number, rotation: number): PageView {
     const el = document.createElement('div');
     el.className = 'pdf-page relative mx-auto bg-[#fff] shadow-[0_1px_3px_rgba(20,26,34,.18)]';
     el.dataset.page = String(n);
@@ -90,31 +161,47 @@ export class PdfViewer {
     el.append(canvas, text, overlay, label);
     this.host.append(el);
     this.io.observe(el);
-    const pv: PageView = { n, el, canvas, text, textState: 'none', overlay, w, h, renderedAt: 0, task: null };
+    const swapped = rotation % 180 !== 0;
+    const pv: PageView = {
+      n, el, canvas, text, textState: 'none', overlay, w, h, rotation,
+      dw: swapped ? h : w, dh: swapped ? w : h, renderedAt: 0, task: null,
+    };
     this.bindDraw(pv);
     return pv;
   }
 
-  setZoom(z: number, fit = false) {
-    const anchor = this.current;
-    const rel = this.relScroll();
+  /** Zoom to `z`, keeping the point under `around` (default: the middle of the pane) where it is.
+   *  Pages scale at once (the old drawing is stretched); they are drawn sharp again when zooming stops. */
+  setZoom(z: number, fit = false, around?: { clientX: number; clientY: number }) {
+    const box = this.scroller.getBoundingClientRect();
+    const pointerX = (around?.clientX ?? box.left + box.width / 2) - box.left;
+    const pointerY = (around?.clientY ?? box.top + box.height / 2) - box.top;
+    // the spot under the pointer, as a page and a fraction of that page
+    const contentY = this.scroller.scrollTop + pointerY;
+    const anchorPage = this.pages.find((p) => this.top(p) + p.el.offsetHeight >= contentY) ?? this.pages[this.pages.length - 1];
+    const fractionDown = anchorPage ? (contentY - this.top(anchorPage)) / (anchorPage.el.offsetHeight || 1) : 0;
+    const fractionAcross = anchorPage ? (this.scroller.scrollLeft + pointerX - this.left(anchorPage)) / (anchorPage.el.offsetWidth || 1) : 0;
+
     this.fit = fit;
     this.zoom = Math.min(4, Math.max(0.3, z));
     for (const p of this.pages) {
-      p.el.style.width = `${p.w * this.zoom}px`;
-      p.el.style.height = `${p.h * this.zoom}px`;
+      p.el.style.width = `${p.dw * this.zoom}px`;
+      p.el.style.height = `${p.dh * this.zoom}px`;
       p.el.style.setProperty('--total-scale-factor', String(this.zoom));
     }
     this.host.style.gap = `${Math.max(8, 14 * this.zoom)}px`;
-    // keep the same spot in view
-    const pv = this.pages[anchor - 1];
-    if (pv) this.scroller.scrollTop = this.top(pv) + rel * pv.el.offsetHeight;
-    this.schedule();
+    if (anchorPage) {
+      this.scroller.scrollTop = this.top(anchorPage) + fractionDown * anchorPage.el.offsetHeight - pointerY;
+      this.scroller.scrollLeft = this.left(anchorPage) + fractionAcross * anchorPage.el.offsetWidth - pointerX;
+    }
+    if (this.redrawAfterZoomTimer) clearTimeout(this.redrawAfterZoomTimer);
+    this.redrawAfterZoomTimer = setTimeout(() => { this.redrawAfterZoomTimer = null; this.schedule(); }, REDRAW_AFTER_ZOOM_MS);
+    this.ev.onZoom?.(this.zoom);
   }
 
   fitWidth() {
     if (!this.pages.length || !this.scroller.clientWidth) return;
-    const maxW = Math.max(...this.pages.map((p) => p.w), 1);
+    const maxW = Math.max(...this.pages.map((p) => p.dw), 1);
     const avail = this.scroller.clientWidth - 80;
     this.setZoom(Math.max(0.3, Math.min(2, avail / maxW)), true); // wide panes: cap at 200%
   }
@@ -124,10 +211,8 @@ export class PdfViewer {
     return this.host.offsetTop + pv.el.offsetTop;
   }
 
-  private relScroll() {
-    const pv = this.pages[this.current - 1];
-    if (!pv || !pv.el.offsetHeight) return 0;
-    return (this.scroller.scrollTop - (this.top(pv))) / pv.el.offsetHeight;
+  private left(pv: PageView) {
+    return this.host.offsetLeft + pv.el.offsetLeft;
   }
 
   private trackPage() {
@@ -140,7 +225,7 @@ export class PdfViewer {
   }
 
   private schedule() {
-    if (!this.pdf) return;
+    if (!this.pdf || this.redrawAfterZoomTimer) return; // zooming: pages are drawn once it stops
     const want = [...this.visible].filter((n) => this.pages[n - 1]!.renderedAt !== this.zoom)
       .sort((a, b) => Math.abs(a - this.current) - Math.abs(b - this.current));
     this.queue = want;
@@ -164,10 +249,11 @@ export class PdfViewer {
     try {
       const page = await this.pdf.getPage(n);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const base = page.getViewport({ scale: 1 });
+      const rotation = (page.rotate + pv.rotation) % 360;
+      const base = page.getViewport({ scale: 1, rotation });
       // never allocate more than ~12 Mpx per page canvas
       const scale = Math.min(zoom * dpr, Math.sqrt(12e6 / (base.width * base.height)));
-      const vp = page.getViewport({ scale });
+      const vp = page.getViewport({ scale, rotation });
       const c = document.createElement('canvas');
       c.width = Math.floor(vp.width);
       c.height = Math.floor(vp.height);
@@ -194,7 +280,7 @@ export class PdfViewer {
       const layer = new pdfjs.TextLayer({
         textContentSource: page.streamTextContent({ includeMarkedContent: true, disableNormalization: true }),
         container: pv.text,
-        viewport: page.getViewport({ scale: 1 }),
+        viewport: page.getViewport({ scale: 1, rotation: (page.rotate + pv.rotation) % 360 }),
       });
       await layer.render();
       const end = document.createElement('div'); // keeps a drag-selection from jumping to the page top
@@ -225,11 +311,34 @@ export class PdfViewer {
   scrollToTable(t: Table) {
     const pv = this.pages[t.page - 1];
     if (!pv) return;
-    const y = this.top(pv) + (t.bbox[1] / pv.h) * pv.el.offsetHeight - 60;
+    const shown = PdfViewer.shownBox(pv, t.bbox);
+    const y = this.top(pv) + (shown[1] / pv.dh) * pv.el.offsetHeight - 60;
     const top = this.scroller.scrollTop, bottom = top + this.scroller.clientHeight;
-    const ty = this.top(pv) + (t.bbox[1] / pv.h) * pv.el.offsetHeight;
-    const by = this.top(pv) + (t.bbox[3] / pv.h) * pv.el.offsetHeight;
+    const ty = this.top(pv) + (shown[1] / pv.dh) * pv.el.offsetHeight;
+    const by = this.top(pv) + (shown[3] / pv.dh) * pv.el.offsetHeight;
     if (ty < top + 40 || by > bottom) this.scroller.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+  }
+
+  /** show one page turned by `rotation` (0/90/180/270) and draw it again */
+  setPageRotation(page: number, rotation: number) {
+    const pv = this.pages[page - 1];
+    if (!pv || pv.rotation === rotation) return;
+    pv.rotation = rotation;
+    const swapped = rotation % 180 !== 0;
+    pv.dw = swapped ? pv.h : pv.w;
+    pv.dh = swapped ? pv.w : pv.h;
+    pv.el.style.width = `${pv.dw * this.zoom}px`;
+    pv.el.style.height = `${pv.dh * this.zoom}px`;
+    pv.el.style.setProperty('--total-scale-factor', String(this.zoom));
+    pv.renderedAt = 0;
+    pv.task?.cancel();
+    pv.canvas.width = 0; // drawn again by schedule()
+    pv.canvas.height = 0;
+    pv.text.innerHTML = ''; // the text layer is built for the old rotation
+    pv.text.removeAttribute('style');
+    pv.textState = 'none';
+    this.drawBoxes();
+    this.schedule();
   }
 
   setTables(tables: Table[]) {
@@ -312,10 +421,11 @@ export class PdfViewer {
     }
   }
 
-  private place(el: HTMLElement, pv: PageView, [x0, y0, x1, y1]: BBox) {
+  private place(el: HTMLElement, pv: PageView, bbox: BBox) {
+    const [x0, y0, x1, y1] = PdfViewer.shownBox(pv, bbox);
     Object.assign(el.style, {
-      left: `${(x0 / pv.w) * 100}%`, top: `${(y0 / pv.h) * 100}%`,
-      width: `${((x1 - x0) / pv.w) * 100}%`, height: `${((y1 - y0) / pv.h) * 100}%`,
+      left: `${(x0 / pv.dw) * 100}%`, top: `${(y0 / pv.dh) * 100}%`,
+      width: `${((x1 - x0) / pv.dw) * 100}%`, height: `${((y1 - y0) / pv.dh) * 100}%`,
     });
   }
 
@@ -357,7 +467,7 @@ export class PdfViewer {
       e.preventDefault();
       const handle = (e.target as HTMLElement).dataset.h ?? 'move';
       const rect = pv.overlay.getBoundingClientRect();
-      const k = pv.w / rect.width;
+      const k = pv.dw / rect.width;
       const start = { x: e.clientX, y: e.clientY };
       const orig = [...t.bbox] as BBox;
       let next = orig;
@@ -365,7 +475,7 @@ export class PdfViewer {
       b.setPointerCapture(e.pointerId);
       b.classList.add('is-moving');
       const move = (ev: PointerEvent) => {
-        const dx = (ev.clientX - start.x) * k, dy = (ev.clientY - start.y) * k;
+        const [dx, dy] = PdfViewer.turnedDelta((ev.clientX - start.x) * k, (ev.clientY - start.y) * k, pv.rotation);
         if (Math.abs(dx) + Math.abs(dy) > 1) moved = true;
         let [x0, y0, x1, y1] = orig;
         if (handle === 'move') {
@@ -436,8 +546,12 @@ export class PdfViewer {
       const s = start;
       start = null; box = null;
       if (Math.abs(p.x - s.x) < 12 || Math.abs(p.y - s.y) < 12) return;
-      const k = pv.w / r.width;
-      const bbox: BBox = [Math.min(s.x, p.x) * k, Math.min(s.y, p.y) * k, Math.max(s.x, p.x) * k, Math.max(s.y, p.y) * k];
+      const k = pv.dw / r.width;
+      // the drawn rectangle on the turned page, as a box of the page as stored
+      const corners = [[s.x, s.y], [p.x, s.y], [s.x, p.y], [p.x, p.y]]
+        .map(([x, y]) => PdfViewer.unturnedPoint(x! * k, y! * k, pv.rotation, pv.w, pv.h));
+      const xs = corners.map((c) => c[0]!), ys = corners.map((c) => c[1]!);
+      const bbox: BBox = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
       this.ev.onRegion?.(pv.n, bbox.map((v) => Math.round(v * 100) / 100) as BBox);
     });
   }
@@ -447,9 +561,10 @@ export class PdfViewer {
     const pv = this.pages[page - 1]!;
     const el = document.createElement('div');
     el.className = 'drawing animate-pulse';
+    const [x0, y0, x1, y1] = PdfViewer.shownBox(pv, bbox);
     Object.assign(el.style, {
-      left: `${(bbox[0] / pv.w) * 100}%`, top: `${(bbox[1] / pv.h) * 100}%`,
-      width: `${((bbox[2] - bbox[0]) / pv.w) * 100}%`, height: `${((bbox[3] - bbox[1]) / pv.h) * 100}%`,
+      left: `${(x0 / pv.dw) * 100}%`, top: `${(y0 / pv.dh) * 100}%`,
+      width: `${((x1 - x0) / pv.dw) * 100}%`, height: `${((y1 - y0) / pv.dh) * 100}%`,
     });
     el.innerHTML = `<span class="absolute -top-5 left-0 bg-brand-600 text-white text-[10px] px-1.5 py-0.5">${esc('extracting…')}</span>`;
     pv.overlay.append(el);

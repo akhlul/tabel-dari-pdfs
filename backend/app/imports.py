@@ -8,6 +8,7 @@ Stages of an import: queued -> downloading -> processing (reading the PDF) -> ex
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 
@@ -66,6 +67,38 @@ def enqueue(items: list[dict], by: str | None) -> list[dict]:
             out.append({"existing": False, "import": get(iid, con)})
     _wake.set()
     return out
+
+
+def enqueue_refill(doc_ids: list[str], by: str | None) -> dict:
+    """Download the PDF of existing documents again (a data-only restore lost it): the queue fetches it from
+    BPS and writes it into the document, without touching its tables."""
+    queued: list[str] = []
+    not_downloadable: list[dict] = []
+    with db.db() as con, db.tx(con):
+        pos = con.execute("SELECT COALESCE(MAX(position), 0) FROM imports").fetchone()[0]
+        for doc_id in doc_ids:
+            doc = con.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()
+            if not doc:
+                continue
+            meta = json.loads(doc["meta"] or "{}")
+            kind, bps_id = meta.get("kind"), str(meta.get("id") or "")
+            domain, lang = str(meta.get("domain") or "0000"), meta.get("lang") or "ind"
+            if doc["source"] != "bps" or not kind or not bps_id:
+                not_downloadable.append({"id": doc_id, "title": doc["title"]})
+                continue
+            if con.execute(f"SELECT 1 FROM imports WHERE document_id=? AND {ACTIVE_SQL}", (doc_id,)).fetchone():
+                continue
+            pos += 1
+            con.execute(
+                "INSERT INTO imports (id, source_key, kind, bps_id, domain, lang, extract, engine, title, status, "
+                "position, created_by, created_at, document_id) VALUES (?,?,?,?,?,?,0,'auto',?,'queued',?,?,?,?)",
+                (db.new_id(), key_of(kind, domain, bps_id), kind, bps_id, domain, lang, doc["title"], pos, by,
+                 time.time(), doc_id),
+            )
+            queued.append(doc_id)
+    if queued:
+        _wake.set()
+    return {"queued": len(queued), "not_downloadable": not_downloadable}
 
 
 def get(iid: str, con=None) -> dict | None:
@@ -210,6 +243,12 @@ def _run(imp: dict) -> None:
 
         data = bps.download(item["pdf"], progress=progress, cancelled=lambda: _cancelled(iid))
         _set(iid, status="processing", done=len(data), total=len(data))
+        if imp.get("document_id"):
+            # the PDF of a document that lost its file (a data-only restore): put it back, keep its tables
+            from .documents import replace_pdf
+            replace_pdf(imp["document_id"], data)
+            _set(iid, status="done", finished_at=time.time())
+            return
         meta = item | {"domain": imp["domain"], "lang": imp["lang"]}
         doc = store_pdf(data, filename=f"{imp['kind']}-{imp['bps_id']}.pdf", title=item["title"], source="bps",
                         source_key=imp["source_key"], meta=meta, by=by)

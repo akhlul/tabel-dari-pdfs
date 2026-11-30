@@ -19,6 +19,8 @@ const E = (m = '250px'): LayoutNode => ({ split: 'col', items: [M, G], sizes: [m
 export const LAYOUTS: LayoutDef[] = [
   { id: 'standard', label: 'Standard (3-Column)', hint: 'List · Viewer · Details, the grid below',
     tree: { split: 'row', items: [B, { split: 'col', items: [{ split: 'row', items: [A, M], sizes: ['1fr', '300px'] }, G], sizes: ['1fr', '38%'] }], sizes: ['270px', '1fr'] } },
+  { id: 'editor-right', label: 'Editor Right (3-Column)', hint: 'List · Viewer · Details above the grid',
+    tree: { split: 'row', items: [B, A, E('300px')], sizes: ['250px', '1fr', '40%'] } },
   { id: 'stacked', label: 'Viewer Left (Stacked Right)', hint: 'The list above the editor',
     tree: { split: 'row', items: [A, { split: 'col', items: [B, M, G], sizes: ['24%', '250px', '1fr'] }], sizes: ['1fr', '48%'] } },
   { id: 'right-tabs', label: 'Viewer Left (Right Tabs)', hint: 'The list and the editor share a tabbed pane',
@@ -33,7 +35,7 @@ const ALL = [...LAYOUTS, FOCUS];
 const OLD: Record<string, string> = { three: 'standard', mirror: 'standard', stack: 'standard', split: 'stacked', 'split-tabs': 'right-tabs', tabs: 'standard' };
 
 /** layouts that need room; narrow windows fall back (HIG: adapt to narrow and tiled windows) */
-const WIDE = new Set(['standard', 'stacked']);
+const WIDE = new Set(['standard', 'editor-right', 'stacked']);
 
 const KEY = 'tdp.layout2';
 

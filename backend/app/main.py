@@ -7,18 +7,19 @@ from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
-from . import api_v1, auth, backup, bps, categories, db, geo, imports, jobs
+from . import api_v1, auth, backup, bps, categories, db, documents, geo, imports, jobs
 from .common import PUBLIC_DOC_SQL, get_doc, get_doc_for, get_table
 from .queue_api import router as queue_router
 from .tables_api import router as tables_router
 from .config import BPS_KEY, FRONTEND_DIST, MAX_PDF_MB
-from .documents import PdfError, clean_tags, delete_document, guess_year, open_pdf, pdf_path, store_pdf, thumb_path
+from .documents import (PdfError, clean_tags, delete_document, guess_year, has_pdf, open_pdf, pdf_path, replace_pdf,
+                        store_pdf, thumb_path)
 from .extract import ENGINES, extract_page, list_engines
+from .pagerotate import effective_rotations, rotation_of, set_override
 
 app = FastAPI(title="Tabel dari PDF", version="1.1")
 db.init()
@@ -183,6 +184,8 @@ def list_documents(request: Request, q: str = ""):
         else:
             rs = con.execute(sql.format(where=f"WHERE {where}"))
         docs = db.rows(rs)
+    for d in docs:
+        d["has_pdf"] = has_pdf(d["id"])  # a data-only restore leaves documents without their PDF until refetched
     if auth.is_public(request):  # visitors see only the valid tables, and not who did what
         for d in docs:
             d.update(table_count=d["valid_count"], last_job_status=None)
@@ -238,8 +241,11 @@ async def upload(file: UploadFile = File(...), title: str = Form(""), extract: b
 @app.get("/api/documents/{doc_id}")
 def get_document(doc_id: str, request: Request):
     d = get_doc_for(request, doc_id)
+    d["rotations"] = effective_rotations(d)  # per page: what the viewer, extraction and snapshots use
+    d["has_pdf"] = has_pdf(doc_id)
     if auth.is_public(request):
-        return {k: v for k, v in d.items() if k not in ("created_by", "updated_by")} | {"jobs": []}
+        return {k: v for k, v in d.items() if k not in ("created_by", "updated_by", "page_rotation_overrides")} \
+            | {"jobs": []}
     with db.db() as con:
         d["jobs"] = db.rows(con.execute(
             "SELECT * FROM jobs WHERE document_id=? ORDER BY created_at DESC LIMIT 10", (doc_id,)))
@@ -247,6 +253,22 @@ def get_document(doc_id: str, request: Request):
     for j in d["jobs"]:
         auth.with_names(j, names)
     return auth.with_names(d, names)
+
+
+class PageRotation(BaseModel):
+    page: int = Field(ge=1)
+    rotation: Literal["auto", 0, 90, 180, 270]  # "auto": back to the detected rotation
+
+
+@app.post("/api/documents/{doc_id}/page-rotation")
+def rotate_page(doc_id: str, body: PageRotation):
+    """Turn one page for good (detection gets it wrong now and then); "auto" goes back to the detection."""
+    _doc(doc_id)  # 404 for an unknown document, like the other routes
+    try:
+        rotations = set_override(doc_id, body.page, None if body.rotation == "auto" else body.rotation)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"page": body.page, "rotation": rotations[body.page - 1], "rotations": rotations}
 
 
 class DocPatch(BaseModel):
@@ -345,8 +367,41 @@ def restore_document(doc_id: str):
 @app.get("/api/documents/{doc_id}/pdf")
 def get_pdf(doc_id: str, request: Request):
     d = get_doc_for(request, doc_id)
+    if not has_pdf(doc_id):
+        raise HTTPException(410, "This document has no PDF file (a data-only restore). Download it from BPS "
+                                 "or upload the PDF again.")
+    # a document's PDF never changes: the browser may keep it (private: visitors and editors differ)
     return FileResponse(pdf_path(doc_id), media_type="application/pdf", filename=d["filename"],
-                        content_disposition_type="inline")
+                        content_disposition_type="inline", headers={"Cache-Control": "private, max-age=604800"})
+
+
+@app.post("/api/documents/{doc_id}/pdf")
+async def upload_document_pdf(doc_id: str, file: UploadFile = File(...)):
+    """Upload the PDF of a document that lost its file (a data-only restore). Its tables stay."""
+    _doc(doc_id)
+    data = await file.read(MAX_PDF_MB * 1024 * 1024 + 1)
+    if len(data) > MAX_PDF_MB * 1024 * 1024:
+        raise HTTPException(413, f"PDF larger than {MAX_PDF_MB} MB")
+    try:
+        await run_in_threadpool(replace_pdf, doc_id, data)
+    except documents.PdfError as e:
+        raise HTTPException(422, str(e)) from e
+    return {"document": _doc(doc_id)}
+
+
+class MissingPdfs(BaseModel):
+    ids: list[str] | None = None  # empty / null: every document without a PDF file
+
+
+@app.post("/api/documents/download-missing-pdfs")
+def download_missing_pdfs(body: MissingPdfs | None = None):
+    """Fetch the PDFs of documents that have none (data-only restore) again from the BPS catalog. They go
+    through the import queue, so it runs one at a time and shows its progress."""
+    with db.db() as con:
+        rows = db.rows(con.execute("SELECT id FROM documents WHERE deleted_at IS NULL ORDER BY created_at"))
+    wanted = set(body.ids) if body and body.ids else None
+    ids = [r["id"] for r in rows if (wanted is None or r["id"] in wanted) and not has_pdf(r["id"])]
+    return imports.enqueue_refill(ids, auth.current_user_id())
 
 
 @app.get("/api/documents/{doc_id}/thumb")
@@ -413,7 +468,7 @@ async def extract_region(doc_id: str, body: RegionExtract):
 
     def run():
         pdf = open_pdf(pdf_path(doc_id))
-        res = extract_page(pdf, body.page, body.engine, clip)
+        res = extract_page(pdf, body.page, body.engine, clip, rotation=rotation_of(d, body.page))
         if res.get("error"):
             raise HTTPException(500, res["error"])
         if clip:
@@ -441,13 +496,12 @@ def backup_info():
 
 
 @app.get("/api/backup")
-async def backup_download(pdfs: bool = True):
-    """The whole library as one .zip (database + PDFs; pdfs=false: only the data)."""
+def backup_download(pdfs: bool = True):
+    """The whole library as one .zip, streamed as it is written (database + PDFs; pdfs=false: only the data).
+    Nothing is kept on the server, and the browser shows the progress of the download."""
     name = backup.backup_name() if pdfs else backup.backup_name().replace(".zip", "-data-only.zip")
-    out = backup.BACKUPS_DIR / f".download-{db.new_id()}.zip"
-    await run_in_threadpool(backup.export_zip, out, pdfs=pdfs)
-    return FileResponse(out, media_type="application/zip", filename=name,
-                        background=BackgroundTask(lambda: out.unlink(missing_ok=True)))
+    return StreamingResponse(backup.stream_zip(pdfs=pdfs), media_type="application/zip",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @app.post("/api/backup/restore")
@@ -480,4 +534,6 @@ if FRONTEND_DIST.exists():
             for cand in (f, f / "index.html", Path(str(f) + ".html")):
                 if cand.is_file():
                     return FileResponse(cand)
+        if Path(path).suffix:  # a missing asset (pdf.js decoder, font...): say so, do not answer with a page
+            raise HTTPException(404, f"No such file: /{path}")
         return FileResponse(FRONTEND_DIST / "index.html")

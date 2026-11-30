@@ -134,6 +134,43 @@ def _thumbnail(pdf, out: Path) -> None:
         pass  # thumbnail is cosmetic
 
 
+def replace_pdf(doc_id: str, data: bytes) -> dict:
+    """Put a PDF back into a document that lost its file (a data-only restore): same tables, new PDF.
+    Page sizes are read again; a changed page count is accepted (the tables keep their page numbers)."""
+    if not data.startswith(b"%PDF"):
+        i = data.find(b"%PDF", 0, 1024)
+        if i < 0:
+            raise PdfError("File is not a PDF")
+        data = data[i:]
+    with db.db() as con:
+        row = con.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()
+    if not row:
+        raise KeyError(doc_id)
+    d = doc_dir(doc_id)
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / "source.pdf.part"
+    tmp.write_bytes(data)
+    try:
+        pdf = open_pdf(tmp)
+        pages = [[round(p.rect.width, 2), round(p.rect.height, 2)] for p in pdf]
+        if not pages:
+            raise PdfError("PDF has no pages")
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    tmp.replace(pdf_path(doc_id))
+    _thumbnail(pdf, thumb_path(doc_id))
+    with db.db() as con:
+        con.execute("UPDATE documents SET size=?, pages=?, page_count=?, sha256=?, page_rotations='[]', updated_at=? "
+                    "WHERE id=?", (len(data), db.dumps(pages), len(pages), hashlib.sha256(data).hexdigest(),
+                                   time.time(), doc_id))
+        return db.row(con.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone())
+
+
+def has_pdf(doc_id: str) -> bool:
+    return pdf_path(doc_id).is_file()
+
+
 def delete_document(doc_id: str) -> None:
     with db.db() as con:
         con.execute("DELETE FROM documents WHERE id=?", (doc_id,))

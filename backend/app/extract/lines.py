@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from .language import output_text
 from .quality import clean_grid_merges
 from .types import Rect, Table
-from .words import Word, join_words, words_in
+from .words import Word, words_in
 
 
 def _center_in(r: Rect, clip: Rect) -> bool:
@@ -28,7 +29,7 @@ def ruled_tables(page, words: list[Word], clip: Rect | None = None, strategy: st
                 r = tuple(cell.bbox)
                 if clip and not _center_in(r, clip):
                     continue  # user drew a region inside a bigger grid: keep only that part
-                grid[cell.row][cell.col] = join_words(words_in(words, r))
+                grid[cell.row][cell.col] = output_text(words_in(words, r))
                 if cell.row_span > 1 or cell.col_span > 1:
                     merges.append([cell.row, cell.col, cell.row_span, cell.col_span])
         except ValueError:

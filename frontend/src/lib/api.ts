@@ -13,6 +13,10 @@ export interface Doc {
   category: string[];
   page_count: number;
   pages: [number, number][];
+  /** per page, the rotation (0/90/180/270, clockwise) that shows it upright: detected, or set by hand */
+  rotations?: number[];
+  /** false after a data-only restore until the PDF is fetched from BPS again or uploaded */
+  has_pdf?: boolean;
   size: number;
   created_at: number;
   updated_at: number;
@@ -109,7 +113,7 @@ export interface TableSearch {
 export interface BackupCounts { documents: number; tables: number; valid_tables: number }
 export interface RestoreResult {
   mode: 'merge' | 'replace'; counts: BackupCounts;
-  added_documents?: number; added_tables?: number; skipped_existing?: number; skipped_without_pdf?: number;
+  added_documents?: number; added_tables?: number; skipped_existing?: number;
   missing_pdfs?: number; previous?: string; pdfs_in_backup?: number;
 }
 
@@ -247,7 +251,16 @@ export const api = {
       x.send(f);
     }),
   pdfUrl: (id: string) => `/api/documents/${id}/pdf`,
+  rotatePage: (id: string, page: number, rotation: number | 'auto') =>
+    req<{ page: number; rotation: number; rotations: number[] }>("POST", `/api/documents/${id}/page-rotation`, { page, rotation }),
   thumbUrl: (id: string) => `/api/documents/${id}/thumb`,
+  uploadDocumentPdf: (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return req<{ document: Doc }>('POST', `/api/documents/${id}/pdf`, form);
+  },
+  downloadMissingPdfs: (ids?: string[]) =>
+    req<{ queued: number; not_downloadable: { id: string; title: string }[] }>('POST', '/api/documents/download-missing-pdfs', { ids: ids ?? null }),
 
   startJob: (id: string, engine: string, pages: number[] | null, replace = true) =>
     req<Job>('POST', `/api/documents/${id}/jobs`, { engine, pages, replace }),
@@ -334,4 +347,6 @@ export type UserPatch = Partial<Omit<UserInput, 'role'>> & { role?: 'editor' | '
 export const ENGINE_NAME: Record<string, string> = {
   auto: 'Automatic', lines: 'Ruled table', stream: 'Borderless table', 'lines+stream': 'Ruled frame, borderless body',
   text: 'Text layout', tatr: 'Table Transformer', manual: 'Added by hand',
+  'ocr+stream': 'Read by OCR (scanned page)', 'ocr+stream+turned': 'Read by OCR (page scanned sideways)',
+  'ocr+lines': 'Read by OCR, ruled table',
 };

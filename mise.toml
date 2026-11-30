@@ -37,6 +37,11 @@ description = "Score engines vs ground truth: mise run score -- --gt DIR a.pdf b
 dir = "backend"
 run = "uv run python scripts/score.py"
 
+[tasks."score:lda"]
+description = "Score engines on hand-checked Lampung Dalam Angka pages (editions must be in the library): mise run score:lda -- --engines auto,tatr"
+dir = "backend"
+run = "uv run python scripts/score_lda.py"
+
 [tasks."check:a11y"]
 description = "axe accessibility check (light + dark) and narrow-window layout, against a running server (BASE=...)"
 dir = "frontend"

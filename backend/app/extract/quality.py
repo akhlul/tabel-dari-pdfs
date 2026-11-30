@@ -107,6 +107,24 @@ def looks_like_table(rows: list[list[str]]) -> bool:
     return full >= 2
 
 
+def looks_like_ocr_table(rows: list[list[str]]) -> bool:
+    """OCR misses many "-" marks, so a scanned table can be sparse: accept it when it has a label column,
+    at least two well-filled rows and a fair number of values."""
+    texts = [c for r in rows for c in r if c and not is_num(c)]
+    if max(len(r) for r in rows) <= 3 and texts and sum(len(c.split()) for c in texts) / len(texts) >= 4:
+        return False  # a list of sentences with page numbers (contents, list of tables)
+    if looks_like_table(rows):
+        return True
+    if len(rows) < 4 or max(len(r) for r in rows) < 3:
+        return False
+    ncols = max(len(r) for r in rows)
+    # labels may sit in the second column, after a "No." column
+    labels = sum(1 for r in rows if any(re.search(r"[A-Za-z]{2}", c) for c in r[:2]))
+    full = sum(1 for r in rows if sum(1 for c in r if c) >= max(3, int(0.3 * ncols)))
+    values = sum(1 for r in rows for c in r[1:] if is_value(c))
+    return labels >= 0.6 * len(rows) and full >= 2 and values >= 8
+
+
 def prose_like(rows: list[list[str]]) -> bool:
     """Borderless "table" that is really two-column prose (Indonesian | English paragraphs): no numbers,
     cells are sentence fragments. Only meaningful without grid lines; ruled text tables are kept."""
@@ -124,3 +142,96 @@ def score(rows: list[list[str]]) -> float:
     cells = [c for r in rows for c in r if c]
     nums = sum(1 for c in cells if is_num(c))
     return len(cells) + 2 * nums
+
+
+# ---------------------------------------------------------------- decimal separator detection
+
+_TOKEN = re.compile(r"^\d+(?:[.,]\d+)+$")  # digits with at least one separator; plain integers say nothing
+_WRAP = re.compile(r"^[(\[]?[-+\u2212\u2013]?|%?[)\]]?\*{0,3}$")
+
+
+def _vote(cell: str) -> tuple[str, bool] | None:
+    """What one cell says about the decimal separator: (',' or '.', strong?) or None (no evidence).
+
+    strong: 10.498,2 / 1,234.5 (both present: the last one is the decimal) · 1.234.567 (repeated:
+            thousands) · 25,9 / 405.5 / 0,125 / 1234.567 (one separator not followed by a 3-digit group)
+    weak:   1.234 / 1,234 (one separator + exactly 3 digits: most likely a thousands separator)"""
+    t = _WRAP.sub("", (cell or "").strip().replace("\u00a0", "").replace("\u202f", "").replace(" ", ""))
+    if not _TOKEN.match(t):
+        return None
+    seps = [ch for ch in t if ch in ".,"]
+    groups = re.split(r"[.,]", t)
+    if len(set(seps)) == 2:
+        dec = seps[-1]
+        if seps.count(dec) != 1 or t.rfind(dec) < max(t.rfind(","), t.rfind(".")):
+            return None  # 1,2.3,4: not a number
+        thousands = groups[1:-1]
+        if len(groups[0]) > 3 or any(len(g) != 3 for g in thousands):
+            return None
+        return dec, True
+    s = seps[0]
+    other = "," if s == "." else "."
+    if len(seps) > 1:  # same separator repeated: thousands grouping (if the groups fit)
+        if len(groups[0]) > 3 or any(len(g) != 3 for g in groups[1:]):
+            return None  # 1.2.3 (a date or a code)
+        return other, True
+    head, tail = groups
+    if len(tail) != 3 or len(head) > 3 or head == "0":
+        return s, True
+    return other, False
+
+
+def detect_decimal(rows: list[list[str]], header_rows: int = 0, default: str = ",") -> dict:
+    """Guess the decimal separator of a table from its body cells.
+
+    Every number with a separator votes. Strong votes decide; weak ones (1.234: ambiguous) only break
+    a tie; with no evidence at all the default (Indonesian / BPS: ',') is kept."""
+    body = rows[header_rows:] or rows
+    strong = {",": 0, ".": 0}
+    weak = {",": 0, ".": 0}
+    for r in body:
+        for c in r:
+            v = _vote(c)
+            if v:
+                (strong if v[1] else weak)[v[0]] += 1
+    if strong[","] != strong["."]:
+        dec = "," if strong[","] > strong["."] else "."
+        sure = True
+    elif weak[","] != weak["."]:
+        dec = "," if weak[","] > weak["."] else "."
+        sure = False
+    else:
+        dec, sure = default, False
+    return {"decimal": dec, "sure": sure, "strong": strong, "weak": weak}
+
+
+SPACE_THOUSANDS = re.compile(r"^(-?)(\d{1,3}(?: \d{3})+)((?:,\d+)?)$")  # 4 000 · 1 502 800,00 · -12 345
+LETTER_SPACED = re.compile(r"^\d(?: \d){2,}$")  # a year set letter-spaced: 2 0 1 0
+DOT_THOUSANDS = re.compile(r"^(-?)(\d{1,3}(?:\.\d{3})+)((?:,\d+)?)$")  # 4.000 · 1.234.567,8
+COMMA_THOUSANDS = re.compile(r"^(-?)(\d{1,3}(?:,\d{3})+)((?:\.\d+)?)$")  # 4,000 · 1,234.5 (English style)
+
+
+def remove_thousands_separators(rows: list[list[str]], header_rows: int = 0) -> list[list[str]]:
+    """Numbers without a thousands separator: 4 000 / 4.000 -> 4000, 1 502 800,00 -> 1502800,00; the decimal
+    mark stays. Dots or commas are only removed when the table's decimal mark is known (detect_decimal), and
+    only from correctly grouped numbers, so two values glued into one cell ("0 0 21 21") stay visible."""
+    votes = detect_decimal(rows, header_rows)
+    # all evidence counts here: one odd "1.7283" must not outvote thirty "32.300"
+    comma = 3 * votes["strong"][","] + votes["weak"][","]
+    dot = 3 * votes["strong"]["."] + votes["weak"]["."]
+    grouped_with = DOT_THOUSANDS if comma > dot else COMMA_THOUSANDS if dot > comma else None
+
+    def plain(cell: str) -> str:
+        cell = norm(cell)
+        m = SPACE_THOUSANDS.match(cell)
+        if m:
+            return m.group(1) + m.group(2).replace(" ", "") + m.group(3)
+        if LETTER_SPACED.match(cell):
+            return cell.replace(" ", "")
+        m = grouped_with.match(cell) if grouped_with else None
+        if m:
+            return m.group(1) + re.sub(r"[.,]", "", m.group(2)) + m.group(3)
+        return cell
+
+    return [[plain(c) for c in r] for r in rows]
+
