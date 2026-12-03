@@ -36,7 +36,7 @@ export function saveSettings(patch: Partial<Settings>): Settings {
 }
 
 /** every key this app keeps in localStorage (for "Reset everything") */
-export const LOCAL_KEYS = [KEY, 'tdp-search', 'tdp-located', 'lib-view', 'lib-open', 'lib-year'];
+export const LOCAL_KEYS = [KEY, 'tdp-search', 'tdp-located', 'lib-view', 'lib-open', 'lib-year', 'tdp-keys'];
 
 export function resetLocal() {
   for (const k of LOCAL_KEYS) localStorage.removeItem(k);

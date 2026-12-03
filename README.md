@@ -136,7 +136,12 @@ Scans of wide tables that lie sideways (10–35% of the pages in the 1970–1980
 page image (`words.sideways`: text lines run across the columns), read turned by 90° (or 270°, whichever gives
 more numbers), and the table boxes are turned back onto the page; their engine ends in `+turned`.
 
-`OCR=off` in `.env` turns all of this off. Known limits: PaddleOCR misses many lone "-" marks and single digits on
+`OCR=off` in `.env` turns all of this off. `OCR=fail` never runs OCR and fails the job of a document that needs it:
+when more than `OCR_FAIL_RATIO` (default 0.1) of the pages searched have no usable text layer, the job ends in
+`error` ("Needs OCR: 40 of 200 pages ...") before any table is saved, so a cover or a photo page does not fail a
+digital PDF. The PDF stays in the library. **Scan Text Pages Only** (Queue page, or the toast on the document page;
+API `skip_ocr: true`) searches just the pages that have a text layer and skips the others; the job ends `done` with
+a warning ("Warning: 10 of 78 pages were skipped, they need OCR (p26, 28 ...)"), shown in the Queue. Known limits: PaddleOCR misses many lone "-" marks and single digits on
 sparse typewriter pages, and confuses similar glyphs ("5"/"n", "911"/"91").
 
 Accuracy on hand-checked pages from Lampung Dalam Angka 1986–2026 (20 pages: 13 text, 2 typewriter scans, 2 pages
@@ -278,6 +283,23 @@ table list, and a preview (the PDF region and the extracted cells, with **Open F
 filters for category, year (also *Year missing*), source, who added it and tags. Uploading opens a modal where each file
 needs a publication year (read from the file name when it has one) and can get a category and tags. *Edit Details and
 Tags…* in the ⋮ menu changes title, year, category and tags.
+Search (press `/`, `Esc` clears) matches every word in any order, ignoring case and accents, in title, file name, tags,
+year, category and who added it; the words are highlighted and the search is kept in the URL (`?q=`). **Sort** (`?sort=`)
+orders by category (grouped, the default), date added, publication year, title or number of tables; the other orders
+make one flat list with the category shown on each row. Hovering a row shows *Open*, *Download PDF* and *Move to
+Category…*; the checkbox over the thumbnail selects (Shift-click selects a range, Ctrl/Cmd-A inside the list selects all
+shown), and the bar above the list then moves, tags (*Add Tag…*), re-searches tables for, downloads or deletes the
+selection (delete has Undo).
+The four buttons next to Sort switch the **view** (`?view=`, remembered in the browser): *Icons* (small tiles), *Thumbnails*
+(cards with a large first page), *Compact* (one line per document) and *Details* (the default). The list draws a page of
+documents at a time and more while you scroll (or *Show More*); while table-finding jobs run, the 3-second refresh redraws
+only the rows whose job state or counts changed.
+The sidebar is resizable (drag the thin handle, or focus it and use ←/→; double-click resets), its filter groups fold,
+and the year filter shows the 6 most recent years until *Show All*. Group headings stay pinned under the toolbar; a
+single group (the selected category) gets no heading. Active filters and the search are removable chips. Rows are
+keyboard-navigable: ↑/↓ (and ←/→ in grid views) move, `Enter` opens, `Space` selects, `Shift`+arrows select a range,
+`T` edits details and tags, `M` moves, `Delete` deletes; `?` lists them all. With no documents, the empty state is a
+drop zone for PDFs.
 
 **BPS Catalog** (`/import-from-bps`; the old `/search` links redirect there): select several results and *Import to Queue*; the page stays where it is and each result
 shows its place in the queue, its download progress, or *In Library*. The selection is kept across new searches and
@@ -364,14 +386,14 @@ GET  /api/locate[?lat=&lon=]    {domain,region,country,source}: the user's BPS p
 POST /api/bps/import            {kind,id,domain,lang,extract}    (adds one item to the queue)
 GET  /api/queue?status=active|done|error|cancelled|all&source=&by=     GET /api/queue/count
 POST /api/queue/imports {items:[{kind,id,domain,lang,extract,title?}]}   POST /api/queue/imports/{id}/cancel|retry|move {to:up|top}
-DELETE /api/queue/imports/{id}  POST /api/queue/jobs/{id}/retry  DELETE /api/queue/jobs/{id}  POST /api/queue/pause {paused}  POST /api/queue/clear
-GET  /api/documents             POST /api/documents (multipart file, extract, year, tags=[json], category=[json])
+DELETE /api/queue/imports/{id}  POST /api/queue/jobs/{id}/retry?skip_ocr=  DELETE /api/queue/jobs/{id}  POST /api/queue/pause {paused}  POST /api/queue/clear
+GET  /api/documents (each has last_job_status and last_job_error)             POST /api/documents (multipart file, extract, year, tags=[json], category=[json])
 POST /api/documents/{id}/pdf (multipart file)     POST /api/documents/download-missing-pdfs {ids?}
 POST /api/documents/{id}/page-rotation {page, rotation: 0|90|180|270|"auto"}
 GET  /api/documents/{id}        PATCH {title?,category?,year?,tags?}  DELETE ...   /pdf   /thumb
 POST /api/documents/move        {ids,category}        POST /api/documents/{id}/auto-category
 POST /api/categories/rename     {path,to}             (rename / move a category with everything below it; to=[] = uncategorise)
-POST /api/documents/{id}/jobs   {engine,pages?,replace}     GET /api/jobs/{id}   POST /api/jobs/{id}/cancel
+POST /api/documents/{id}/jobs   {engine,pages?,replace,skip_ocr?}     GET /api/jobs/{id}   POST /api/jobs/{id}/cancel
 POST /api/documents/{id}/extract {page,bbox?,engine}        (region, bbox in PDF points)
 GET  /api/documents/{id}/tables POST (empty table)
 GET  /api/tables?state=valid,none,invalid,deleted&edited=&docs=&kinds=&validator=&q=&sort=document|recent|validated&offset=&limit=   (+ facet counts)
@@ -387,6 +409,7 @@ GET  /api/documents/{id}/export?format=xlsx|zip|json&include=usable|valid|all&de
 GET  /api/auth/me    POST /api/auth/login {username,password}    POST /api/auth/logout    POST /api/auth/password {current,new}
 GET  /api/auth/google/start?next=/path    GET /api/auth/google/callback
 GET  /api/users      POST /api/users {username?,email?,name,role,password?}    PATCH|DELETE /api/users/{id}   (admin)
+GET  /api/me/prefs   PUT /api/me/prefs/{group} {value}  (header If-Match: <version seen, 0 = none>; 409 + current copy when stale)   DELETE /api/me/prefs/{group}
 ```
 **Categories.** Documents carry a category path of any depth (`["Statistik Ekonomi", "Transportasi"]`, `[]` = Uncategorized),
 shown as a tree in the Library. BPS imports are filed automatically under the BPS subject classification (CSA: subject
@@ -406,6 +429,15 @@ and with no evidence the Indonesian `,` is kept.
 or a fixed region), remembering the last search filters (never the keyword), result language, finding tables after
 upload, and export defaults. The BPS catalog also keeps the current search and selection for the browser tab
 (sessionStorage), so leaving the page and coming back restores them.
+
+**Keyboard shortcuts** are the one setting that can also live in your account. *Settings → Keyboard Shortcuts* lists
+every shortcut of the workspace: click a key to record another, add a second key, reset one or all. You choose where they
+are kept: *This Browser* (`tdp-keys`) or *My Account* (table `user_prefs`, group `keys`, so every browser you log in on
+uses them). This browser's copy loads first and is compared with the account copy: if only one side changed it is used
+silently; if both changed, *Your Shortcuts Differ* asks which to use (*Use This Browser's*, *Use My Account's* or *Keep
+Both Separate*), and "Remember my choice" skips the question next time (changeable under *Settings*). A save made from an
+outdated copy is refused (409) and goes through the same question. Keys the browser keeps for itself (Ctrl+R, Ctrl+T, …)
+and keys already used by another action in the same place are refused. Pane sizes and the other settings stay per browser.
 
 ## Contributing
 

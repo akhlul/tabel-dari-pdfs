@@ -1,4 +1,5 @@
 import { icon } from './icons';
+import { ariaKeys, keyLabel } from './keys';
 
 export const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) =>
   root.querySelector(sel) as T;
@@ -85,7 +86,20 @@ export function ago(ts: number): string {
   return fmtDate(ts);
 }
 
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const NUM = new Intl.NumberFormat('id-ID');
+/** a count with thousands separators, Indonesian style: 64747 -> "64.747" */
+export const fmtNum = (n: number) => NUM.format(n);
+
+/** "2024-02-28" (a calendar day without time, e.g. a BPS release date) -> "28 Feb 2024"; anything else is returned as is */
+export function fmtDay(s: string | null | undefined): string {
+  if (!s) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (!m) return String(s);
+  // local date parts: new Date('2024-02-28') is UTC midnight and would show the day before west of Greenwich
+  return new Date(+m[1]!, +m[2]! - 1, +m[3]!).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${fmtNum(n)} ${n === 1 ? one : many}`;
 
 /** "1-3, 7, 10-12" -> [1,2,3,7,10,11,12]; null for empty/"all" */
 export function parsePages(s: string, max: number): number[] | null {
@@ -191,7 +205,7 @@ export const KIND_LABEL: Record<string, string> = { publication: 'Publication', 
 
 // ---------------------------------------------------------------- context menu
 export type MenuItem =
-  | { label: string; icon?: string; hint?: string; danger?: boolean; disabled?: boolean; action: () => void }
+  | { label: string; icon?: string; hint?: string; cmd?: string; danger?: boolean; disabled?: boolean; action: () => void }
   | { heading: string }
   | 'sep';
 
@@ -221,7 +235,8 @@ export function contextMenu(at: MouseEvent | HTMLElement, items: MenuItem[]) {
     const b = h(`<button role="menuitem" tabindex="-1" data-i="${i}" ${it.disabled ? 'disabled aria-disabled="true"' : ''} class="flex w-full items-center gap-lg px-3 h-8 text-left focus:outline-none
       ${it.danger ? 'text-red-700 hover:bg-red-50 focus:bg-red-50' : 'text-ink-800 hover:bg-brand-50 focus:bg-brand-50'} disabled:text-ink-300 disabled:hover:bg-transparent">
       <span class="w-4 shrink-0 ${it.danger ? '' : 'text-ink-500'}">${it.icon ? icon(it.icon, 'size-4') : ''}</span>
-      <span class="flex-1 truncate">${it.label}</span>${it.hint ? `<span class="text-[11px] text-ink-400 pl-3">${esc(it.hint)}</span>` : ''}</button>`);
+      <span class="flex-1 truncate">${it.label}</span>${it.cmd ? `<kbd class="kbd ml-3">${esc(keyLabel(it.cmd))}</kbd>` : it.hint ? `<span class="text-[11px] text-ink-400 pl-3">${esc(it.hint)}</span>` : ''}</button>`);
+    if (it.cmd) b.setAttribute('aria-keyshortcuts', ariaKeys(it.cmd));
     b.addEventListener('click', () => { closeContextMenu(true); it.action(); });
     el.append(b);
   });
@@ -251,7 +266,7 @@ export const isMenuKey = (e: KeyboardEvent) => e.key === 'ContextMenu' || (e.shi
 // ---------------------------------------------------------------- tooltips
 // HIG: tooltips also appear on keyboard focus and press-and-hold, show the shortcut, and icon-only
 // controls get an accessible name. Native `title` attributes are converted on the fly.
-const SHORTCUT = /\s*\(((?:Ctrl|Shift|Alt|Meta)\+[^)]+|[A-Z]|Del|Delete|Enter|Esc|F\d+|Menu)\)\s*$/;
+const SHORTCUT = /\s*\(((?:(?:Ctrl|Shift|Alt|Meta|Cmd|Option)\+)+[^)\s]+|[A-Z]|Del|Delete|Enter|Esc|Space|Backspace|Left|Right|Up|Down|Home|End|PageUp|PageDown|F\d+|Menu|[-+=])\)\s*$/;
 let tipEl: HTMLElement | null = null;
 let tipTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -260,6 +275,12 @@ function prepare(el: HTMLElement) {
   if (raw !== null) {
     el.removeAttribute('title');
     el.dataset.tip = raw;
+  }
+  // data-cmd="id": the key comes from the shortcut registry (lib/keys.ts), so it follows the user's choice
+  const cmd = el.dataset.cmd;
+  if (cmd && el.dataset.tip && !el.dataset.tip.endsWith(`(${keyLabel(cmd)})`)) {
+    el.dataset.tip = `${el.dataset.tip.replace(SHORTCUT, '').trim()} (${keyLabel(cmd)})`;
+    el.setAttribute('aria-keyshortcuts', ariaKeys(cmd));
   }
   const text = el.dataset.tip ?? '';
   const label = text.replace(SHORTCUT, '').trim();

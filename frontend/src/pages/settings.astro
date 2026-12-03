@@ -6,7 +6,7 @@ import Icon from '../components/Icon.astro';
   <div class="max-w-3xl">
     <div class="mb-5">
       <h1 class="text-xl font-semibold text-ink-900 tracking-tight">Settings</h1>
-      <p class="text-[13px] text-ink-600 mt-0.5">The settings are saved in this browser only: they are not sent to the server, and other browsers or devices keep their own. <span data-need="admin">Backup and Restore (at the bottom) is for the library on the server.</span></p>
+      <p class="text-[13px] text-ink-600 mt-0.5">The settings are saved in this browser only: they are not sent to the server, and other browsers or devices keep their own. Only keyboard shortcuts can also be kept in your account. <span data-need="admin">Backup and Restore (at the bottom) is for the library on the server.</span></p>
     </div>
 
     <form id="form" class="flex flex-col gap-grid" onsubmit="return false">
@@ -64,6 +64,40 @@ import Icon from '../components/Icon.astro';
           <label class="flex items-center gap-lg text-[13px] text-ink-800" data-need="editor">
             <input id="findTablesOnUpload" type="checkbox" class="accent-brand-700" />Find tables right after uploading a PDF
           </label>
+        </div>
+      </fieldset>
+
+      <fieldset class="panel p-0">
+        <legend class="sr-only">Keyboard</legend>
+        <h2 class="px-5 pt-4 pb-1 font-semibold text-ink-900 flex items-center gap-lg"><Icon name="list" class="size-4 text-ink-500" />Keyboard Shortcuts</h2>
+        <div class="px-5 pb-4 grid gap-4">
+          <div>
+            <div class="label" id="kstore-l">Keep my shortcuts in</div>
+            <div class="flex flex-col gap-md text-[13px] text-ink-800" role="radiogroup" aria-labelledby="kstore-l">
+              <label class="flex items-start gap-lg"><input type="radio" name="kstore" value="browser" class="accent-brand-700 mt-0.5" />
+                <span>This Browser <span class="block text-[12px] text-ink-500">Other browsers and devices keep their own shortcuts.</span></span></label>
+              <label class="flex items-start gap-lg"><input type="radio" name="kstore" value="account" class="accent-brand-700 mt-0.5" />
+                <span>My Account <span id="kaccount-hint" class="block text-[12px] text-ink-500">Every browser where you log in uses the same shortcuts.</span></span></label>
+            </div>
+          </div>
+          <div id="kchoice-row">
+            <label for="kchoice" class="label">When this browser and my account differ</label>
+            <select id="kchoice" class="field w-72">
+              <option value="ask">Ask Me</option>
+              <option value="browser">Always Use This Browser's</option>
+              <option value="account">Always Use My Account's</option>
+            </select>
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-lg mb-1">
+              <span class="label !mb-0">Shortcuts</span>
+              <span class="flex-1"></span>
+              <button type="button" id="kreset" class="btn-ghost btn-sm">Reset All Shortcuts</button>
+            </div>
+            <p class="text-[12px] text-ink-500 mb-2">Choose a key to change it: press the new keys, or Esc to cancel. <kbd class="kbd">Ctrl</kbd> is <kbd class="kbd">Cmd</kbd> on a Mac.</p>
+            <p id="kmsg" class="text-[12.5px] text-red-700 min-h-5" role="alert"></p>
+            <div id="keys" class="grid gap-4"></div>
+          </div>
         </div>
       </fieldset>
 
@@ -129,8 +163,10 @@ import Icon from '../components/Icon.astro';
   import { api, type Domain } from '../lib/api';
   import { $, esc, ago, toast, fmtBytes, plural, confirmDialog } from '../lib/ui';
   import { icon } from '../lib/icons';
-  import { me } from '../lib/auth';
+  import { me, canEdit } from '../lib/auth';
   import { DEFAULTS, getSettings, saveSettings, resetLocal, locate, applyTheme, type Settings, type Located } from '../lib/settings';
+  import { COMMANDS, SCOPE_LABEL, applyStoredKeys, conflict, isReserved, keysOf, label as keyText, specOf, type Scope } from '../lib/keys';
+  import { keyState, saveKeys, setChoice, setStore, syncKeys, type Keys, type Choice, type Store } from '../lib/keyprefs';
 
   let domains: Domain[] = [];
   const keys = Object.keys(DEFAULTS) as (keyof Settings)[];
@@ -198,9 +234,134 @@ import Icon from '../components/Icon.astro';
     const before = Object.fromEntries(Object.keys(localStorage).filter((k) => k.startsWith('tdp-') || k.startsWith('lib-')).map((k) => [k, localStorage.getItem(k)!]));
     resetLocal();
     applyTheme();
+    applyStoredKeys();
     fill();
-    toast('Settings reset to the defaults', 'info', { action: { label: 'Undo', run: () => { for (const [k, v] of Object.entries(before)) localStorage.setItem(k, v); applyTheme(); fill(); } } });
+    drawKeys(); drawStore();
+    toast('Settings reset to the defaults', 'info', { action: { label: 'Undo', run: () => { for (const [k, v] of Object.entries(before)) localStorage.setItem(k, v); applyTheme(); applyStoredKeys(); fill(); drawKeys(); drawStore(); } } });
   });
+
+  // ------------------------------------------------------------ keyboard shortcuts
+  const SCOPES: Scope[] = ['global', 'workspace', 'list', 'grid'];
+  const MAX_KEYS = 6; // the same limit the server enforces
+  let rec: { id: string; i: number } | null = null; // i = -1: adding a key
+  let kfocus = '';
+  let drawing = false;
+
+  function note(text: string) {
+    $('#saved').innerHTML = `${icon('check', 'size-3.5 inline text-emerald-600')} ${esc(text)}`;
+    clearTimeout(savedTimer); savedTimer = setTimeout(() => ($('#saved').textContent = ''), 2500);
+  }
+  const msg = (t: string) => { $('#kmsg').textContent = t; };
+
+  function drawKeys() {
+    const own = keyState().keys;
+    drawing = true; // replacing the buttons must not look like the user leaving the one being recorded
+    $('#keys').innerHTML = SCOPES.map((s) => {
+      const rows = COMMANDS.filter((c) => c.scope === s && !c.native).map((c) => {
+        const ks = keysOf(c.id);
+        const caps = ks.map((k, i) => rec && rec.id === c.id && rec.i === i
+          ? `<button type="button" class="btn-line btn-sm !border-brand-500 !text-brand-700" data-krec="${c.id}:${i}" aria-label="Press the new keys for ${esc(c.label)}, or Esc to cancel">Press keys…</button>`
+          : `<span class="inline-flex"><button type="button" class="btn-line btn-sm font-mono" data-krec="${c.id}:${i}" title="Change ${esc(keyText(k))} for ${esc(c.label)}">${esc(keyText(k))}</button>`
+            + `<button type="button" class="btn-ghost btn-sm btn-icon" data-krm="${c.id}:${i}" title="Remove ${esc(keyText(k))} from ${esc(c.label)}">${icon('x', 'size-3.5')}</button></span>`).join('');
+        const add = rec && rec.id === c.id && rec.i === -1
+          ? `<button type="button" class="btn-line btn-sm !border-brand-500 !text-brand-700" data-krec="${c.id}:-1" aria-label="Press the new keys for ${esc(c.label)}, or Esc to cancel">Press keys…</button>`
+          : ks.length < MAX_KEYS ? `<button type="button" class="btn-ghost btn-sm" data-krec="${c.id}:-1" title="Add a key for ${esc(c.label)}">Add Key</button>` : '';
+        return `<li class="flex flex-wrap items-center gap-lg px-3 py-1.5" data-row="${c.id}">`
+          + `<span class="flex-1 min-w-48 text-[13px] text-ink-800">${esc(c.label)}</span>`
+          + (ks.length ? caps : '<span class="text-[12px] text-ink-400">No key</span>') + add
+          + (own[c.id] ? `<button type="button" class="btn-ghost btn-sm" data-kreset="${c.id}" title="Back to the default for ${esc(c.label)}">Reset</button>` : '')
+          + `</li>`;
+      }).join('');
+      return `<div><h3 class="text-[12px] font-semibold text-ink-700 mb-1">${SCOPE_LABEL[s]}</h3><ul class="border border-ink-200 divide-y divide-ink-100">${rows}</ul></div>`;
+    }).join('');
+    $<HTMLButtonElement>('#kreset').disabled = !Object.keys(own).length;
+    if (kfocus) { ($('#keys').querySelector(kfocus) as HTMLElement | null)?.focus(); kfocus = ''; }
+    drawing = false;
+  }
+
+  function drawStore() {
+    const st = keyState();
+    const ed = canEdit();
+    for (const r of document.querySelectorAll<HTMLInputElement>('input[name=kstore]')) {
+      r.checked = r.value === (st.store ?? 'browser');
+      if (r.value === 'account') r.disabled = !ed;
+    }
+    $('#kaccount-hint').textContent = ed ? 'Every browser where you log in uses the same shortcuts.' : 'Log in to keep your shortcuts in your account.';
+    $<HTMLSelectElement>('#kchoice').value = st.choice;
+    $('#kchoice-row').classList.toggle('hidden', st.store !== 'account');
+  }
+
+  /** save, tell the user where it went, and settle a disagreement with the account */
+  async function persist(next: Keys, focus = '') {
+    kfocus = focus;
+    const r = await saveKeys(next);
+    drawKeys();
+    if (r === 'conflict') { await syncKeys(); drawKeys(); drawStore(); }
+    else if (r === 'offline') toast('Saved in this browser. Your account could not be reached: it is saved there next time.', 'info');
+    else note(keyState().store === 'account' ? 'Saved in your account' : 'Saved in this browser');
+  }
+  const change = (id: string, list: string[], focus = '') => persist({ ...keyState().keys, [id]: list }, focus || `[data-row="${id}"] button`);
+
+  function stop() { rec = null; drawKeys(); }
+
+  $('#keys').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest('button');
+    if (!b) return;
+    msg('');
+    if (b.dataset.krec) {
+      const [id, i] = b.dataset.krec.split(':') as [string, string];
+      rec = rec && rec.id === id && rec.i === +i ? null : { id, i: +i };
+      kfocus = `[data-krec="${id}:${i}"]`;
+      drawKeys();
+    } else if (b.dataset.krm) {
+      const [id, i] = b.dataset.krm.split(':') as [string, string];
+      change(id, keysOf(id).filter((_, j) => j !== +i), `[data-krec="${id}:-1"], [data-row="${id}"] button`);
+    } else if (b.dataset.kreset) {
+      const next = { ...keyState().keys };
+      delete next[b.dataset.kreset];
+      persist(next, `[data-row="${b.dataset.kreset}"] button`);
+    }
+  });
+
+  // while a key is being recorded, every key press belongs to it (Tab still moves on, Esc cancels)
+  addEventListener('keydown', (e) => {
+    if (!rec) return;
+    if (e.key === 'Tab') { rec = null; drawKeys(); return; }
+    e.preventDefault(); e.stopPropagation();
+    if (e.key === 'Escape') { msg(''); kfocus = `[data-krec="${rec.id}:${rec.i}"]`; stop(); return; }
+    const spec = specOf(e);
+    if (!spec) return;
+    const { id, i } = rec;
+    const name = keyText(spec);
+    if (isReserved(spec)) { msg(`${name} belongs to the browser. Choose another key.`); return; }
+    const other = conflict(id, spec);
+    if (other) { msg(`${name} is already used for “${other.label}”. Change that one first, or choose another key.`); return; }
+    msg('');
+    const cur = keysOf(id);
+    rec = null;
+    if (cur.some((k) => keyText(k) === name)) { kfocus = `[data-row="${id}"] button`; drawKeys(); return; }
+    change(id, i < 0 ? [...cur, spec] : cur.map((k, j) => (j === i ? spec : k)), i < 0 ? `[data-krec="${id}:${cur.length}"]` : `[data-krec="${id}:${i}"]`);
+  }, true);
+  $('#keys').addEventListener('focusout', (e) => {
+    if (rec && !drawing && !(e.relatedTarget as HTMLElement | null)?.closest?.('[data-krec]')) { rec = null; setTimeout(drawKeys); }
+  });
+
+  $('#kreset').addEventListener('click', async () => {
+    const before = keyState().keys;
+    msg('');
+    await persist({}, '#kreset');
+    toast('All shortcuts are back to the defaults', 'info', { action: { label: 'Undo', run: () => persist(before) } });
+  });
+
+  document.querySelectorAll<HTMLInputElement>('input[name=kstore]').forEach((r) => r.addEventListener('change', async () => {
+    await setStore(r.value as Store);
+    drawKeys(); drawStore();
+    note(r.value === 'account' ? 'Shortcuts are kept in your account' : 'Shortcuts are kept in this browser');
+  }));
+  $('#kchoice').addEventListener('change', (e) => { setChoice((e.target as HTMLSelectElement).value as Choice); note('Saved in this browser'); });
+  drawKeys(); drawStore();
+  me().then(() => { drawStore(); return syncKeys(); }).then(() => { drawKeys(); drawStore(); });
+  addEventListener('tdp-role', drawStore);
 
   // ------------------------------------------------------------ backup / restore (server data)
   async function showInfo() {

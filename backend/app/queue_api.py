@@ -31,7 +31,7 @@ def _import_item(i: dict, pos: dict[str, int]) -> dict:
         "pages_done": i.get("job_done"), "pages_total": i.get("job_total"), "found": i.get("job_found"),
         "error": i["error"], "created_by": i["created_by"], "created_at": i["created_at"],
         "started_at": i["started_at"], "finished_at": i["finished_at"], "job_id": i["job_id"],
-        "source_key": i["source_key"],
+        "source_key": i["source_key"], "warning": i.get("job_error") if i["status"] == "done" else None,
     }
 
 
@@ -44,13 +44,14 @@ def _job_item(j: dict, first: set[str], pos: dict[str, int]) -> dict:
         "bytes_total": None, "pages_done": j["done"], "pages_total": j["total"], "found": j["found"],
         "error": j["error"], "created_by": j["created_by"], "created_at": j["created_at"],
         "started_at": j["started_at"], "finished_at": j["finished_at"], "job_id": j["id"], "pages": j["pages"],
+        "warning": j["error"] if j["status"] == "done" else None,
     }
 
 
 def _all(con) -> list[dict]:
     pos = imports.positions(con)
     imps = db.rows(con.execute(
-        "SELECT i.*, j.done AS job_done, j.total AS job_total, j.found AS job_found FROM imports i "
+        "SELECT i.*, j.done AS job_done, j.total AS job_total, j.found AS job_found, j.error AS job_error FROM imports i "
         "LEFT JOIN jobs j ON j.id = i.job_id ORDER BY i.created_at DESC LIMIT 500"))
     linked = {r[0] for r in con.execute("SELECT job_id FROM imports WHERE job_id IS NOT NULL")}
     js = [j for j in db.rows(con.execute(
@@ -191,16 +192,22 @@ def _job(job_id: str) -> dict:
 
 
 @router.post("/jobs/{job_id}/retry")
-def retry_job(job_id: str):
+def retry_job(job_id: str, skip_ocr: bool | None = None):
+    """Search again. skip_ocr=true: only the pages with a text layer (a "Needs OCR" failure), with a warning
+    listing the skipped pages. A BPS import that failed on this search follows the new one."""
     j = _job(job_id)
     if j["status"] in ("queued", "running"):
         raise HTTPException(409, "This search is still running.")
+    skip = bool(j.get("skip_ocr")) if skip_ocr is None else skip_ocr
     try:
-        new = jobs.create_job(get_doc(j["document_id"]), j["engine"], j["pages"], by=auth.current_user_id())
+        new = jobs.create_job(get_doc(j["document_id"]), j["engine"], j["pages"], by=auth.current_user_id(),
+                              skip_ocr=skip)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     with db.db() as con:
         con.execute("UPDATE jobs SET dismissed=1 WHERE id=?", (job_id,))
+        con.execute("UPDATE imports SET job_id=?, status='extracting', error=NULL, finished_at=NULL "
+                    "WHERE job_id=? AND status IN ('error', 'cancelled')", (new["id"], job_id))
     return new
 
 

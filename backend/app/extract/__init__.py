@@ -352,7 +352,9 @@ def _is_graphic(page) -> bool:
 GRAPHIC_IMAGES = 50
 
 
-OCR_MODE = os.getenv("OCR", "auto").strip().lower()  # auto: OCR pages without a usable text layer; off
+# auto: OCR pages without a usable text layer; off: never OCR; fail: never OCR, and a document that needs it
+# (more than OCR_FAIL_RATIO of its pages have no text layer) fails the job (see jobs.py)
+OCR_MODE = os.getenv("OCR", "auto").strip().lower()
 
 
 def extract_page(doc, page_no: int, engine_id: str = "auto", clip: Rect | None = None,
@@ -376,7 +378,10 @@ def extract_page(doc, page_no: int, engine_id: str = "auto", clip: Rect | None =
         mark_english_words(words)
         ocr = False
         back = turned  # matrix from the frame the words are in, back to the page
-        if OCR_MODE != "off" and engine_id in ("auto", "lines", "stream") and not text_layer_usable(page, words):
+        if OCR_MODE == "fail" and engine_id in ("auto", "lines", "stream") and not text_layer_usable(page, words):
+            return {"tables": [], "ms": round((time.perf_counter() - t0) * 1000), "needs_ocr": True,
+                    "error": "needs OCR (no text layer)"}
+        if OCR_MODE == "auto" and engine_id in ("auto", "lines", "stream") and not text_layer_usable(page, words):
             if engine_id == "lines":
                 words = ocr_words(page)
             elif turned is None:
@@ -406,7 +411,7 @@ def extract_page(doc, page_no: int, engine_id: str = "auto", clip: Rect | None =
         page_ocr: list[Word] | None = words if ocr else None
         for t in tables:
             t.title = _title_for(t, words)
-            if not t.title and not ocr and OCR_MODE != "off" and clip is None and _vector_label(page, t, words):
+            if not t.title and not ocr and OCR_MODE == "auto" and clip is None and _vector_label(page, t, words):
                 # "Tabel / Table 5.1.14" drawn as curves (2012-2013 editions): read the caption with OCR
                 if page_ocr is None:
                     page_ocr = ocr_words(page)

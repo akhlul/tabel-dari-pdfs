@@ -78,6 +78,14 @@ CREATE TABLE IF NOT EXISTS sessions (
   user_agent TEXT
 );
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS user_prefs (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  grp TEXT NOT NULL,                       -- a group of preferences, e.g. 'keys'
+  value TEXT NOT NULL,                     -- JSON object
+  version INTEGER NOT NULL,                -- +1 at every save: a save made from an older copy is refused (409)
+  updated_at REAL NOT NULL,
+  PRIMARY KEY (user_id, grp)
+);
 """
 
 
@@ -555,6 +563,85 @@ async def google_callback(request: Request, code: str = "", state: str = "", err
     resp.delete_cookie(OAUTH_COOKIE, path="/api/auth/google")
     _set_session_cookie(resp, request, token)
     return resp
+
+
+# ---------------------------------------------------------------- /api/me/prefs (your own preferences)
+
+prefs_router = APIRouter(prefix="/api/me/prefs")
+PREF_GROUP = r"^[a-z][a-z0-9-]{0,30}$"
+PREF_MAX = 20_000  # characters of JSON per group
+
+
+def _pref_out(r: sqlite3.Row) -> dict:
+    return {"value": json.loads(r["value"]), "version": r["version"], "updated_at": r["updated_at"]}
+
+
+def _check_pref(group: str, value: dict) -> None:
+    if not re.fullmatch(PREF_GROUP, group):
+        raise HTTPException(404, "Unknown preference group")
+    if len(json.dumps(value)) > PREF_MAX:
+        raise HTTPException(413, "These preferences are too large to save")
+    if group == "keys":  # {command id: [key, ...]}
+        for k, v in value.items():
+            if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9.]{0,40}", k) or not isinstance(v, list) or len(v) > 6
+                    or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9+\[\]?=-]{1,40}", x) for x in v)):
+                raise HTTPException(422, f"Not a valid shortcut setting: {k}")
+
+
+@prefs_router.get("")
+def prefs_get(request: Request):
+    """All your saved preference groups: {groups: {name: {value, version, updated_at}}}."""
+    u = need(request, "editor")
+    with adb() as con:
+        rows = con.execute("SELECT * FROM user_prefs WHERE user_id=?", (u["id"],)).fetchall()
+    return {"groups": {r["grp"]: _pref_out(r) for r in rows}}
+
+
+class PrefBody(BaseModel):
+    value: dict
+
+
+@prefs_router.put("/{group}")
+def prefs_put(group: str, body: PrefBody, request: Request):
+    """Save one group. `If-Match` is the version you last saw (0: you saw none). A newer copy elsewhere answers 409
+    with that copy, so a browser never silently overwrites what another browser saved."""
+    u = need(request, "editor")
+    _check_pref(group, body.value)
+    try:
+        seen = int(request.headers.get("if-match", "").strip('"'))
+    except ValueError:
+        raise HTTPException(428, "Send the version you saw in If-Match (0 when there is none)")
+    with adb() as con:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            r = con.execute("SELECT * FROM user_prefs WHERE user_id=? AND grp=?", (u["id"], group)).fetchone()
+            have = r["version"] if r else 0
+            if have != seen:
+                con.execute("ROLLBACK")
+                return JSONResponse({"detail": {"message": "These preferences changed elsewhere meanwhile",
+                                                "current": _pref_out(r) if r else None}}, status_code=409)
+            now = time.time()
+            con.execute("INSERT INTO user_prefs (user_id, grp, value, version, updated_at) VALUES (?,?,?,?,?) "
+                        "ON CONFLICT(user_id, grp) DO UPDATE SET value=excluded.value, version=excluded.version, "
+                        "updated_at=excluded.updated_at",
+                        (u["id"], group, json.dumps(body.value), have + 1, now))
+            con.execute("COMMIT")
+        except BaseException:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise
+    return {"value": body.value, "version": have + 1, "updated_at": now}
+
+
+@prefs_router.delete("/{group}")
+def prefs_delete(group: str, request: Request):
+    """Remove the copy kept in your account (this browser keeps its own)."""
+    u = need(request, "editor")
+    if not re.fullmatch(PREF_GROUP, group):
+        raise HTTPException(404, "Unknown preference group")
+    with adb() as con:
+        con.execute("DELETE FROM user_prefs WHERE user_id=? AND grp=?", (u["id"], group))
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- /api/users (admin)

@@ -10,14 +10,15 @@ import Icon from '../components/Icon.astro';
     <span class="flex-1"></span>
     <div class="relative">
       <span class="absolute left-2.5 top-2 text-ink-400" aria-hidden="true"><Icon name="search" class="size-4" /></span>
-      <input id="filter" type="search" aria-label="Search documents, tags and who added them" class="field w-80 pl-8" placeholder="Search documents, tags, uploader…" />
+      <input id="filter" type="search" aria-label="Search documents, tags and who added them" aria-keyshortcuts="/" class="peer field w-80 pl-8" placeholder="Search documents, tags, uploader…" />
+      <span class="kbd absolute right-2 top-[7px] pointer-events-none hidden peer-placeholder-shown:inline-block peer-focus:!hidden" aria-hidden="true">/</span>
     </div>
     <button id="pick" class="btn-primary" data-need="editor"><Icon name="upload" />Upload PDF…</button>
   </div>
 
   <div class="flex-1 min-h-0 flex">
     <!-- categories + filters -->
-    <aside class="w-64 shrink-0 bg-surface border-r-2 border-ink-200 overflow-y-auto" aria-label="Categories and filters">
+    <aside id="side" class="w-64 shrink-0 bg-surface overflow-y-auto" aria-label="Categories and filters">
       <div class="flex items-center px-3 pt-2.5 pb-1">
         <span class="label !mb-0 flex-1">Categories</span>
         <button id="t-collapse" class="btn-ghost btn-sm !h-6 !px-1.5 text-[11px]">Collapse All</button>
@@ -26,37 +27,71 @@ import Icon from '../components/Icon.astro';
         {Array.from({ length: 6 }).map(() => <div class="px-4 py-1.5"><div class="skeleton h-4 w-3/4"></div></div>)}
       </div>
       <div id="facets" class="text-[12.5px]"></div>
-      <p data-need="editor" class="px-3 py-2 border-t border-ink-100 text-[11px] text-ink-500">Drag documents onto a category to move them. Right-click a category to rename it.</p>
+      <div id="side-hint" data-need="editor" class="border-t border-ink-100">
+        <p class="flex items-start gap-sm pl-3 pr-1.5 py-2 text-[11px] text-ink-500">
+          <span class="flex-1">Drag documents onto a category to move them. Right-click a category to rename it.</span>
+          <button id="hint-x" class="btn-ghost btn-sm btn-icon !size-5 shrink-0" title="Hide this tip" aria-label="Hide this tip"><Icon name="x" class="size-3" /></button></p>
+      </div>
+      <p class="px-3 py-2 border-t border-ink-100 text-[11px] text-ink-500">Press <kbd class="kbd">?</kbd> for keyboard shortcuts.</p>
     </aside>
+    <!-- drag to resize the sidebar; arrow keys too -->
+    <div id="grip" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" aria-controls="side" tabindex="0"
+      title="Drag to resize (double-click to reset)" class="w-[3px] shrink-0 -mx-px z-30 cursor-col-resize bg-ink-200 hover:bg-brand-500 focus-visible:bg-brand-500 outline-none transition-colors"></div>
 
     <!-- documents -->
     <section id="main-list" class="flex-1 min-w-0 overflow-y-auto bg-surface" aria-label="Documents">
       <div id="pdfmissing" class="hidden"></div>
-      <div class="sticky top-0 z-10 bg-surface/95 backdrop-blur-sm border-b border-ink-100 flex flex-wrap items-center gap-lg px-4 min-h-10 py-1">
+      <div class="sticky top-0 z-20 bg-surface/95 backdrop-blur-sm border-b border-ink-100 flex flex-wrap items-center gap-lg px-4 min-h-10 py-1">
         <nav id="crumbs" aria-label="Current category" class="flex flex-wrap items-center gap-sm text-[13px] text-ink-600"></nav>
         <span id="count" class="text-[12px] text-ink-500" aria-live="polite"></span>
         <span id="active-filters" class="flex flex-wrap items-center gap-sm"></span>
         <span class="flex-1"></span>
-        <span id="selbar" data-need="editor" class="hidden items-center gap-md text-[12.5px] text-ink-700">
+        <span id="selbar" data-need="editor" class="hidden flex-wrap items-center gap-md text-[12.5px] text-ink-700">
           <span id="selcount" class="font-medium"></span>
           <button id="sel-move" class="btn-line btn-sm"><Icon name="folder" class="size-3.5" />Move to Category…</button>
+          <button id="sel-tag" class="btn-line btn-sm"><Icon name="plus" class="size-3.5" />Add Tag…</button>
+          <button id="sel-find" class="btn-line btn-sm"><Icon name="play" class="size-3.5" />Find Tables Again</button>
+          <button id="sel-pdf" class="btn-line btn-sm"><Icon name="download" class="size-3.5" />Download PDFs</button>
+          <button id="sel-del" class="btn-danger btn-sm"><Icon name="trash" class="size-3.5" />Delete…</button>
           <button id="sel-clear" class="btn-ghost btn-sm">Clear</button>
         </span>
+        <label class="flex items-center gap-md text-[12px] text-ink-500">Sort
+          <select id="sort" class="field h-7 text-[12.5px] px-1.5">
+            <option value="cat">Category</option>
+            <option value="added">Recently added</option>
+            <option value="year">Publication year, newest</option>
+            <option value="title">Title A–Z</option>
+            <option value="tables">Most tables</option>
+          </select></label>
+        <span id="views" role="group" aria-label="View" class="flex border border-ink-300">
+          <button data-view="icon" class="btn-ghost btn-sm btn-icon !h-[26px]" title="Icons" aria-label="Icons" aria-pressed="false"><Icon name="viewIcon" class="size-3.5" /></button>
+          <button data-view="thumbnail" class="btn-ghost btn-sm btn-icon !h-[26px]" title="Thumbnails" aria-label="Thumbnails" aria-pressed="false"><Icon name="grid" class="size-3.5" /></button>
+          <button data-view="compact" class="btn-ghost btn-sm btn-icon !h-[26px]" title="Compact" aria-label="Compact" aria-pressed="false"><Icon name="viewCompact" class="size-3.5" /></button>
+          <button data-view="detail" class="btn-ghost btn-sm btn-icon !h-[26px]" title="Details" aria-label="Details" aria-pressed="false"><Icon name="viewDetail" class="size-3.5" /></button>
+        </span>
       </div>
-      <div id="list" class="px-4 pb-6">
+      <div id="list" class="group/list px-4 pb-6">
         {Array.from({ length: 6 }).map(() => (
           <div class="flex gap-3 py-2.5 border-b border-ink-100"><div class="skeleton w-[46px] h-[62px]"></div>
             <div class="flex-1 space-y-2 pt-1"><div class="skeleton h-4 w-2/3"></div><div class="skeleton h-3 w-1/3"></div></div></div>
         ))}
       </div>
-      <div id="empty" class="hidden px-6 py-16 text-center">
-        <div class="mx-auto grid place-items-center size-12 bg-ink-50 border border-ink-200 text-ink-400 mb-3" aria-hidden="true"><Icon name="file" class="size-6" /></div>
-        <h2 class="font-medium text-ink-900">No documents yet</h2>
-        <p data-need="editor" class="text-[13px] text-ink-600 mt-1 mb-4">Upload a PDF, or import a publication or press release from the BPS catalog.</p>
-        <p data-need="public" class="text-[13px] text-ink-600 mt-1">No tables have been checked and marked valid yet. <a href="/login" class="text-brand-600 hover:underline">Log in</a> to work on the library.</p>
-        <div data-need="editor" class="flex justify-center gap-lg">
-          <button id="pick2" class="btn-primary"><Icon name="upload" />Upload PDF…</button>
-          <a href="/import-from-bps" class="btn-line">Open BPS Catalog</a>
+      <div id="more" class="hidden px-4 pb-8 text-center"><button class="btn-line btn-sm">Show More</button></div>
+      <div id="empty" class="hidden px-6 py-12 text-center">
+        <!-- editors: a drop zone (dropping PDFs anywhere on the page works as well) -->
+        <div data-need="editor" class="mx-auto max-w-xl border-2 border-dashed border-ink-300 bg-ink-50 px-6 py-10">
+          <div class="mx-auto grid place-items-center size-12 bg-surface border border-ink-200 text-ink-400 mb-3" aria-hidden="true"><Icon name="file" class="size-6" /></div>
+          <h2 class="font-medium text-ink-900">No documents yet</h2>
+          <p class="text-[13px] text-ink-600 mt-1 mb-4">Drop PDF files here, or import a publication or press release from the BPS catalog.</p>
+          <div class="flex justify-center gap-lg">
+            <button id="pick2" class="btn-primary"><Icon name="upload" />Upload PDF…</button>
+            <a href="/import-from-bps" class="btn-line">Open BPS Catalog</a>
+          </div>
+        </div>
+        <div data-need="public" class="py-4">
+          <div class="mx-auto grid place-items-center size-12 bg-ink-50 border border-ink-200 text-ink-400 mb-3" aria-hidden="true"><Icon name="file" class="size-6" /></div>
+          <h2 class="font-medium text-ink-900">No documents yet</h2>
+          <p class="text-[13px] text-ink-600 mt-1">No tables have been checked and marked valid yet. <a href="/login" class="text-brand-600 hover:underline">Log in</a> to work on the library.</p>
         </div>
       </div>
     </section>
@@ -108,6 +143,52 @@ import Icon from '../components/Icon.astro';
   <datalist id="catlist"></datalist>
   <datalist id="taglist"></datalist>
 
+  <!-- add tags to the selected documents -->
+  <dialog id="tagdlg" aria-labelledby="tg-t" class="panel p-0 shadow-2xl backdrop:bg-black/40 w-[460px] max-w-[94vw] m-auto mt-[10vh] border-ink-400">
+    <form id="tgform" method="dialog">
+      <div class="flex items-center gap-lg px-4 h-12 border-b border-ink-200">
+        <h2 id="tg-t" class="font-semibold text-ink-900 text-[15px]">Add Tags</h2>
+        <span class="flex-1"></span>
+        <button type="button" data-close class="btn-ghost btn-sm btn-icon" title="Close (Esc)"><Icon name="x" /></button>
+      </div>
+      <div class="px-5 py-4">
+        <p id="tg-sub" class="text-[12.5px] text-ink-600 mb-2.5"></p>
+        <span id="tg-l" class="label">Tags to add</span>
+        <div id="tg-tags"></div>
+        <p class="text-[11.5px] text-ink-500 mt-1.5">Press Enter or comma to add. Existing tags stay.</p>
+      </div>
+      <div class="flex items-center gap-lg px-4 py-2.5 bg-ink-50 border-t border-ink-200">
+        <span class="flex-1"></span>
+        <button type="button" data-close class="btn-line">Cancel</button>
+        <button type="submit" class="btn-primary">Add Tags</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- keyboard shortcuts of the list -->
+  <dialog id="keysdlg" aria-labelledby="ks-t" class="panel p-0 shadow-2xl backdrop:bg-black/40 w-[460px] max-w-[94vw] m-auto mt-[10vh] border-ink-400">
+    <div class="flex items-center gap-lg px-4 h-12 border-b border-ink-200">
+      <h2 id="ks-t" class="font-semibold text-ink-900 text-[15px]">Keyboard Shortcuts</h2>
+      <span class="flex-1"></span>
+      <button data-close class="btn-ghost btn-sm btn-icon" title="Close (Esc)"><Icon name="x" /></button>
+    </div>
+    <dl class="px-5 py-3 grid grid-cols-[150px_1fr] gap-y-1.5 text-[12.5px] text-ink-700">
+      <dt><kbd class="kbd">/</kbd></dt><dd>Search</dd>
+      <dt><kbd class="kbd">↓</kbd> in the search box</dt><dd>Go to the first document</dd>
+      <dt><kbd class="kbd">↑</kbd> <kbd class="kbd">↓</kbd> <kbd class="kbd">←</kbd> <kbd class="kbd">→</kbd></dt><dd>Move between documents</dd>
+      <dt><kbd class="kbd">Home</kbd> <kbd class="kbd">End</kbd></dt><dd>First and last document</dd>
+      <dt><kbd class="kbd">Enter</kbd></dt><dd>Open the document</dd>
+      <dt><kbd class="kbd">Menu</kbd></dt><dd>Actions menu</dd>
+      <dt data-need="editor"><kbd class="kbd">Space</kbd></dt><dd data-need="editor">Select or unselect</dd>
+      <dt data-need="editor"><kbd class="kbd">Shift</kbd> + <kbd class="kbd">↑</kbd> <kbd class="kbd">↓</kbd></dt><dd data-need="editor">Select a range</dd>
+      <dt data-need="editor"><kbd class="kbd">Ctrl</kbd> + <kbd class="kbd">A</kbd></dt><dd data-need="editor">Select all documents shown</dd>
+      <dt data-need="editor"><kbd class="kbd">T</kbd></dt><dd data-need="editor">Edit details and tags</dd>
+      <dt data-need="editor"><kbd class="kbd">M</kbd></dt><dd data-need="editor">Move to a category</dd>
+      <dt data-need="editor"><kbd class="kbd">Delete</kbd></dt><dd data-need="editor">Delete (with Undo)</dd>
+      <dt><kbd class="kbd">Esc</kbd></dt><dd>Clear the selection or the search</dd>
+    </dl>
+  </dialog>
+
   <!-- edit details and tags of one document -->
   <dialog id="eddlg" aria-labelledby="ed-t" class="panel p-0 shadow-2xl backdrop:bg-black/40 w-[620px] max-w-[94vw] m-auto mt-[10vh] border-ink-400">
     <form id="edform" method="dialog">
@@ -143,8 +224,9 @@ import Icon from '../components/Icon.astro';
 
 <script>
   import { api, type Doc } from '../lib/api';
-  import { $, $$, esc, fmtBytes, fmtDate, toast, toastError, plural, KIND_LABEL, debounce, contextMenu, isMenuKey, type MenuItem } from '../lib/ui';
+  import { $, $$, esc, fmtBytes, fmtDate, fmtDay, fmtNum, toast, toastError, plural, KIND_LABEL, debounce, contextMenu, isMenuKey, type MenuItem } from '../lib/ui';
   import { icon } from '../lib/icons';
+  import { displayTitle } from '../lib/title';
   import { getSettings, saveSettings } from '../lib/settings';
   import { canEdit, can, me } from '../lib/auth';
   import { UNCAT, SEP, buildTree, allPaths, catLabel, categoryDialog, isUnder, parsePath, pathKey, type CatNode } from '../lib/categories';
@@ -157,6 +239,18 @@ import Icon from '../components/Icon.astro';
   type Sel = null | 'uncat' | string[];
   let sel: Sel = null;
   const picked = new Set<string>();
+  /** how the list is ordered: 'cat' groups by category (tree order), the others make one flat list */
+  type Sort = 'cat' | 'added' | 'year' | 'title' | 'tables';
+  const SORTS: Sort[] = ['cat', 'added', 'year', 'title', 'tables'];
+  let sort: Sort = 'cat';
+  /** how a document is drawn: small icon tiles, thumbnail cards, one compact line, or the detailed row */
+  type View = 'icon' | 'thumbnail' | 'compact' | 'detail';
+  const VIEWS: View[] = ['icon', 'thumbnail', 'compact', 'detail'];
+  let view: View = 'detail';
+  /** the search words of the current search, folded (see fold), for highlighting */
+  let terms: string[] = [];
+  /** the last row picked, the start of a Shift-click range */
+  let anchor: string | null = null;
   const settings = getSettings();
   $<HTMLInputElement>('#auto').checked = settings.findTablesOnUpload;
   /** facet filters (multi-select); year 'none' = no year yet */
@@ -167,6 +261,8 @@ import Icon from '../components/Icon.astro';
   const kindOf = (d: Doc) => (d.source === 'bps' ? (d.meta.kind as string) : 'upload');
   const cat = (d: Doc) => d.category ?? [];
   const yearKey = (d: Doc) => (d.year ? String(d.year) : 'none');
+  /** a publication year more than a year in the future is most likely a typo or a bad guess */
+  const yearSuspect = (y: number | null) => !!y && y > new Date().getFullYear() + 1;
   const fullTree = () => buildTree(docs.map((d) => ({ category: cat(d) })));
   const inSel = (d: Doc) => sel === null || (sel === 'uncat' ? !cat(d).length : isUnder(cat(d), sel));
   const saveOpen = () => localStorage.setItem('lib-open', JSON.stringify([...open]));
@@ -186,6 +282,12 @@ import Icon from '../components/Icon.astro';
   // ------------------------------------------------------------ URL state (?cat=["A","B"] | uncat, &year=2024,none &src= &by= &tag=)
   function readUrl() {
     const u = new URLSearchParams(location.search);
+    $<HTMLInputElement>('#filter').value = u.get('q') ?? '';
+    const s = u.get('sort') as Sort | null;
+    sort = s && SORTS.includes(s) ? s : 'cat';
+    $<HTMLSelectElement>('#sort').value = sort;
+    const v = (u.get('view') ?? localStorage.getItem('lib-view')) as View | null;
+    view = v && VIEWS.includes(v) ? v : 'detail';
     for (const k of ['year', 'src', 'by', 'tag'] as const) ff[k] = new Set((u.get(k) ?? '').split(',').filter(Boolean));
     const c = u.get('cat');
     if (!c) sel = null;
@@ -197,6 +299,10 @@ import Icon from '../components/Icon.astro';
     if (sel === null) u.searchParams.delete('cat');
     else u.searchParams.set('cat', sel === 'uncat' ? 'uncat' : JSON.stringify(sel));
     for (const k of ['year', 'src', 'by', 'tag'] as const) ff[k].size ? u.searchParams.set(k, [...ff[k]].join(',')) : u.searchParams.delete(k);
+    const q = $<HTMLInputElement>('#filter').value.trim();
+    q ? u.searchParams.set('q', q) : u.searchParams.delete('q');
+    sort === 'cat' ? u.searchParams.delete('sort') : u.searchParams.set('sort', sort);
+    view === 'detail' ? u.searchParams.delete('view') : u.searchParams.set('view', view);
     history.replaceState(null, '', u);
   }
   const sameSel = (a: Sel, b: Sel) => JSON.stringify(a) === JSON.stringify(b);
@@ -215,7 +321,7 @@ import Icon from '../components/Icon.astro';
         <span class="${isOpen ? '' : '-rotate-90'} transition-transform">${icon('chevron', 'size-3.5')}</span></button>
       ${icon(isOpen && kids ? 'folderOpen' : 'folder', `size-4 ${on ? 'text-brand-600' : 'text-ink-400'}`)}
       <span class="flex-1 min-w-0 truncate">${esc(n.name)}</span>
-      <span class="count-badge">${n.count}</span></div>`;
+      <span class="count-badge">${fmtNum(n.count)}</span></div>`;
     if (kids && isOpen) html += `<div role="group">${n.children.map((c) => nodeRow(c, depth + 1)).join('')}</div>`;
     return html;
   }
@@ -228,7 +334,7 @@ import Icon from '../components/Icon.astro';
         class="flex items-center gap-sm h-7 pl-3 pr-3 cursor-default select-none outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-inset
         ${on ? 'bg-brand-50 text-ink-900 font-semibold shadow-[inset_3px_0_0_var(--color-brand-600)]' : 'text-ink-800 hover:bg-ink-50'}">
         ${icon(ic, `size-4 ${on ? 'text-brand-600' : 'text-ink-500'}`)}<span class="flex-1">${label}</span>
-        <span class="count-badge">${n}</span></div>`;
+        <span class="count-badge">${fmtNum(n)}</span></div>`;
     };
     queueMicrotask(foldLabel);
     tree.innerHTML = special('all', 'All Documents', 'library', root.count)
@@ -379,14 +485,26 @@ import Icon from '../components/Icon.astro';
   }
 
   // ------------------------------------------------------------ facets (year, source, added by, tags)
-  function facetGroup(key: keyof typeof ff, title: string, opts: { value: string; label: string; n: number; strong?: boolean }[]) {
+  /** folded filter groups (kept in this browser) and the groups showing every option */
+  const folded = new Set<string>(JSON.parse(localStorage.getItem('lib-facets-folded') || '[]'));
+  const allShown = new Set<string>();
+  function facetGroup(key: keyof typeof ff, title: string, opts: { value: string; label: string; n: number; strong?: boolean }[], limit = 0) {
     if (!opts.length) return '';
-    return `<fieldset class="border-t border-ink-100 px-1.5 pt-2.5 pb-1.5 min-w-0">
-      <legend class="label !mb-1 px-1.5 float-left w-full">${title}</legend>
-      ${opts.map((o) => `<label class="flex items-center gap-lg h-[25px] px-1.5 hover:bg-ink-50 ${o.n || ff[key].has(o.value) ? 'text-ink-800' : 'text-ink-500'}">
+    const isFolded = folded.has(key);
+    // a long list shows its first options; chosen ones and "missing" stay visible
+    const cut = limit > 0 && opts.length > limit + 1 && !allShown.has(key);
+    const vis = cut ? opts.filter((o, i) => i < limit || ff[key].has(o.value) || o.strong) : opts;
+    const active = ff[key].size;
+    return `<fieldset class="border-t border-ink-100 px-1.5 pt-1.5 pb-1.5 min-w-0">
+      <legend class="sr-only">${title}</legend>
+      <button type="button" data-fold="${key}" aria-expanded="${!isFolded}" class="label !mb-0 flex w-full items-center gap-sm px-1 h-6 hover:text-ink-900 text-left">
+        <span class="${isFolded ? '-rotate-90' : ''} transition-transform text-ink-400">${icon('chevron', 'size-3.5')}</span>
+        <span class="flex-1">${title}</span>${isFolded && active ? `<span class="count-badge !bg-brand-100 !text-brand-700" title="${plural(active, 'filter')} on">${fmtNum(active)}</span>` : ''}</button>
+      ${isFolded ? '' : vis.map((o) => `<label class="flex items-center gap-lg h-[25px] px-1.5 hover:bg-ink-50 ${o.n || ff[key].has(o.value) ? 'text-ink-800' : 'text-ink-500'}">
         <input type="checkbox" data-f="${key}" value="${esc(o.value)}" ${ff[key].has(o.value) ? 'checked' : ''} class="accent-brand-700" />
         <span class="flex-1 min-w-0 truncate ${o.strong ? 'font-semibold' : ''}" title="${esc(o.label)}">${esc(o.label)}</span>
-        <span class="count-badge">${o.n}</span></label>`).join('')}</fieldset>`;
+        <span class="count-badge">${fmtNum(o.n)}</span></label>`).join('')
+        + (limit > 0 && opts.length > limit + 1 ? `<button type="button" data-more="${key}" class="ml-1.5 mt-0.5 h-6 text-[11.5px] text-brand-700 hover:underline">${cut ? `Show All ${fmtNum(opts.length)}` : 'Show Fewer'}</button>` : '')}</fieldset>`;
   }
 
   function renderFacets() {
@@ -403,13 +521,15 @@ import Icon from '../components/Icon.astro';
     const tags = countBy('tag', (d) => d.tags ?? []);
     $('#facets').innerHTML =
       facetGroup('year', 'Publication year', [...years.entries()].filter(([y]) => y !== 'none').sort((a, b) => b[0].localeCompare(a[0]))
-        .map(([y, n]) => ({ value: y, label: y, n }))
-        .concat(years.has('none') ? [{ value: 'none', label: 'Year missing', n: years.get('none')!, strong: true }] : []))
+        .map(([y, n]) => ({ value: y, label: yearSuspect(+y) ? `${y} (check)` : y, n }))
+        .concat(years.has('none') ? [{ value: 'none', label: 'Year missing', n: years.get('none')!, strong: true }] : []), 6)
       + facetGroup('src', 'Source', [['bps', 'From BPS'], ['upload', 'Uploaded']].filter(([v]) => srcs.has(v!)).map(([v, l]) => ({ value: v!, label: l!, n: srcs.get(v!)! })))
       + (canEdit() ? facetGroup('by', 'Added by', [...by.entries()].sort((a, b) => b[1] - a[1]).map(([v, n]) => ({ value: v, label: v, n }))) : '')
-      + facetGroup('tag', 'Tags', [...tags.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 30).map(([v, n]) => ({ value: v, label: v, n })));
+      + facetGroup('tag', 'Tags', [...tags.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 60).map(([v, n]) => ({ value: v, label: v, n })), 10);
     // active filters, also shown above the list (with a way to remove them)
     const chips: string[] = [];
+    const q = $<HTMLInputElement>('#filter').value.trim();
+    if (q) chips.push(`<button data-unf="q" class="chip h-6 border-brand-300 bg-brand-50 text-ink-900 hover:border-brand-500 max-w-[16rem]" title="Clear the search"><span class="truncate">Search: “${esc(q)}”</span><span aria-hidden="true">×</span></button>`);
     for (const k of ['year', 'src', 'by', 'tag'] as const) for (const v of ff[k]) {
       const label = k === 'year' ? (v === 'none' ? 'Year missing' : `Year ${v}`) : k === 'src' ? (v === 'bps' ? 'From BPS' : 'Uploaded') : k === 'by' ? `Added by ${v}` : `Tag: ${v}`;
       chips.push(`<button data-unf="${k}" data-v="${esc(v)}" class="chip h-6 border-brand-300 bg-brand-50 text-ink-900 hover:border-brand-500" title="Remove this filter">${esc(label)}<span aria-hidden="true">×</span></button>`);
@@ -423,21 +543,77 @@ import Icon from '../components/Icon.astro';
     i.checked ? ff[k].add(i.value) : ff[k].delete(i.value);
     picked.clear(); writeUrl(); render();
   });
+  // fold a filter group, or show all / fewer options of a long one (the button is redrawn: put the focus back)
+  $('#facets').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-fold], [data-more]');
+    if (!b) return;
+    const k = (b.dataset.fold ?? b.dataset.more)!;
+    if (b.dataset.fold) { folded.has(k) ? folded.delete(k) : folded.add(k); localStorage.setItem('lib-facets-folded', JSON.stringify([...folded])); }
+    else allShown.has(k) ? allShown.delete(k) : allShown.add(k);
+    renderFacets();
+    $(`#facets [data-${b.dataset.fold ? 'fold' : 'more'}="${k}"]`).focus();
+  });
   $('#active-filters').addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-unf]');
     if (!b) return;
-    if (b.dataset.unf === 'all') Object.values(ff).forEach((s) => s.clear());
-    else ff[b.dataset.unf as keyof typeof ff].delete(b.dataset.v!);
+    const u = b.dataset.unf;
+    if (u === 'all') { Object.values(ff).forEach((s) => s.clear()); $<HTMLInputElement>('#filter').value = ''; }
+    else if (u === 'q') $<HTMLInputElement>('#filter').value = '';
+    else ff[u as keyof typeof ff].delete(b.dataset.v!);
     writeUrl(); render();
   });
 
   // ------------------------------------------------------------ documents
+  /** lower case without accents; map[i] = index in the original text of the i-th folded character */
+  function fold(s: string) {
+    let text = '';
+    const map: number[] = [];
+    for (let i = 0; i < s.length; i++) {
+      const n = s[i]!.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+      for (const c of n) { text += c; map.push(i); }
+    }
+    return { text, map };
+  }
+  const words = (q: string) => [...new Set(fold(q).text.split(/\s+/).filter(Boolean))];
+  /** escaped HTML of the text, with the search words wrapped in <mark> */
+  function hl(text: string) {
+    if (!terms.length) return esc(text);
+    const { text: f, map } = fold(text);
+    const marks: [number, number][] = [];
+    for (const t of terms) for (let at = f.indexOf(t); at >= 0; at = f.indexOf(t, at + t.length)) marks.push([map[at]!, map[at + t.length - 1]! + 1]);
+    if (!marks.length) return esc(text);
+    marks.sort((a, b) => a[0] - b[0]);
+    const merged: [number, number][] = [];
+    for (const m of marks) { const l = merged.at(-1); l && m[0] <= l[1] ? (l[1] = Math.max(l[1], m[1])) : merged.push([...m]); }
+    let out = '', pos = 0;
+    for (const [a, b] of merged) { out += esc(text.slice(pos, a)) + `<mark>${esc(text.slice(a, b))}</mark>`; pos = b; }
+    return out + esc(text.slice(pos));
+  }
+
+  const SORT_LABEL: Record<Sort, string> = { cat: 'category', added: 'date added', year: 'publication year', title: 'title', tables: 'number of tables' };
+  function sorted(ds: Doc[]) {
+    const byTitle = (a: Doc, b: Doc) => displayTitle(a.title).localeCompare(displayTitle(b.title), 'id', { numeric: true, sensitivity: 'base' });
+    const cmp: Record<Sort, (a: Doc, b: Doc) => number> = {
+      cat: () => 0,
+      added: (a, b) => (b.created_at ?? 0) - (a.created_at ?? 0) || byTitle(a, b),
+      year: (a, b) => (b.year ?? -1) - (a.year ?? -1) || byTitle(a, b),
+      title: byTitle,
+      tables: (a, b) => (b.table_count ?? 0) - (a.table_count ?? 0) || byTitle(a, b),
+    };
+    return [...ds].sort(cmp[sort]);
+  }
+
   function shownDocs() {
-    const f = ($('#filter') as HTMLInputElement).value.trim().toLowerCase();
+    const f = $<HTMLInputElement>('#filter').value.trim();
     let ds = docs.filter((d) => inSel(d) && facetOk(d));
     const inNode = ds.length;
-    if (f) ds = ds.filter((d) => [d.title, d.filename, ...(d.tags ?? []), d.created_by_name ?? '', String(d.year ?? '')].join(' ').toLowerCase().includes(f));
-    return { ds, inNode, f };
+    terms = words(f);
+    // every word must appear somewhere (any order, ignoring case and accents)
+    if (terms.length) ds = ds.filter((d) => {
+      const hay = fold([d.title, displayTitle(d.title), d.filename, ...(d.tags ?? []), d.created_by_name ?? '', String(d.year ?? ''), cat(d).join(' ')].join(' ')).text;
+      return terms.every((t) => hay.includes(t));
+    });
+    return { ds: sort === 'cat' ? ds : sorted(ds), inNode, f };
   }
 
   /** groups by full category path, in tree order (uncategorised last) */
@@ -453,60 +629,184 @@ import Icon from '../components/Icon.astro';
     const status = d.last_job_status;
     return status === 'running' || status === 'queued'
       ? `<span class="chip border-brand-200 bg-brand-50 text-brand-700">${icon('spinner', 'size-3')}finding tables</span>`
-      : status === 'error' ? `<span class="chip border-red-200 bg-red-50 text-red-700">${icon('x', 'size-3')}finding tables failed</span>` : '';
+      : status === 'error' ? failedChip(d) : '';
   }
 
-  /** one document = one row: thumbnail, title, who added it, year and tags, counts, ⋮ menu */
-  function row(d: Doc) {
-    const kind = kindOf(d);
+  /** a failed search: the reason on hover, and a one-click retry for editors */
+  function failedChip(d: Doc) {
+    const why = (d.last_job_error ?? '').trim().slice(0, 200);
+    if (!canEdit()) return `<span class="chip border-red-200 bg-red-50 text-red-700" ${why ? `title="${esc(why)}"` : ''}>${icon('x', 'size-3')}finding tables failed</span>`;
+    return `<button data-retry="${d.id}" class="chip border-red-200 bg-red-50 text-red-700 hover:border-red-500 hover:underline" title="${esc(why ? `${why}\n` : '')}Click to find tables again">${icon('x', 'size-3')}finding tables failed · Retry</button>`;
+  }
+
+  /** the publication year: a chip, a "Check" button for a year in the future, or "missing · Set" for editors */
+  function yearChip(d: Doc, short = false) {
+    if (yearSuspect(d.year)) {
+      return canTag(d)
+        ? `<button data-edit="${d.id}" class="tag-miss" title="This year is in the future. Click to correct it.">${icon('alert', 'size-3')}Year ${d.year} · Check</button>`
+        : `<span class="tag-year" title="This year is in the future and may be wrong"><span class="text-ink-500 font-normal">Year</span> ${d.year} ${icon('alert', 'size-3')}</span>`;
+    }
+    if (d.year) return `<span class="tag-year" title="Publication year">${short ? '' : '<span class="text-ink-500 font-normal">Year</span> '}${d.year}</span>`;
+    return canTag(d) ? `<button data-edit="${d.id}" class="tag-miss">${icon('x', 'size-3')}${short ? 'Year missing' : 'Publication year missing'} · Set</button>` : '';
+  }
+
+  /** the selection checkbox, laid over a corner of the cover; hidden until hover / focus, or while anything is selected */
+  const pickBox = (d: Doc, pos: string) => `<span data-need="editor" class="absolute ${pos} z-10 grid place-items-center size-[18px] bg-surface border border-ink-300 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-data-[sel]/list:opacity-100 has-[:checked]:opacity-100">
+      <input type="checkbox" data-pick="${d.id}" ${picked.has(d.id) ? 'checked' : ''} aria-label="Select ${esc(d.title)}" class="m-0 size-3.5 accent-brand-700" /></span>`;
+
+  /** the cover: a file icon behind the first page; a BPS cover stands in when the first page cannot be shown */
+  function cover(d: Doc, size: string) {
     const fallback = d.source === 'bps' && d.meta.cover ? d.meta.cover : '';
-    const on = picked.has(d.id);
+    return `<a href="/doc?id=${d.id}" tabindex="-1" aria-hidden="true" draggable="false" class="relative grid place-items-center ${size} bg-ink-100 border border-ink-200 overflow-hidden text-ink-400">
+        <span class="absolute inset-0 grid place-items-center">${icon('file', 'size-5')}</span>
+        <img src="${api.thumbUrl(d.id)}" loading="lazy" alt="" draggable="false" class="relative w-full h-full object-cover object-top"
+             onerror="this.onerror=null;${fallback ? `this.src='${esc(fallback)}'` : "this.style.visibility='hidden'"}" /></a>`;
+  }
+
+  // a document is one stop of the arrow keys (roving tabindex, see rove); scroll-mt keeps it clear of the sticky bar and heading
+  const FOCUS = 'scroll-mt-20 outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-inset';
+  const rowCls = `border-b border-ink-100 hover:bg-ink-50/70 has-[[data-pick]:checked]:!bg-brand-50 ${FOCUS}`;
+  const cardCls = `border border-ink-200 bg-surface hover:border-ink-400 has-[[data-pick]:checked]:!border-brand-500 has-[[data-pick]:checked]:!bg-brand-50 ${FOCUS}`;
+  const kebab = (d: Doc, cls = '') => `<button data-kebab="${d.id}" class="btn-ghost btn-sm btn-icon shrink-0 text-ink-600 ${cls}" title="Actions (Menu key)" aria-haspopup="menu">${icon('kebab', 'size-4')}</button>`;
+
+  /** how many tables, and (for the cards) whether a search is running or failed */
+  const tablesLabel = (d: Doc) => (d.last_job_status === 'error' && !d.table_count ? 'failed' : plural(d.table_count ?? 0, 'table'));
+  const busy = (d: Doc) => d.last_job_status === 'running' || d.last_job_status === 'queued';
+
+  /** the view in use draws each document */
+  function item(d: Doc, flat = false) {
+    const html = view === 'compact' ? compactRow(d, flat) : view === 'thumbnail' ? card(d) : view === 'icon' ? tile(d) : row(d, flat);
+    return html.replace('<article ', `<article tabindex="-1" aria-label="${esc(displayTitle(d.title))}" `);
+  }
+
+  /** compact: one line per document, the secondary columns drop out on narrow screens */
+  function compactRow(d: Doc, flat: boolean) {
+    const crumb = flat ? `<span class="hidden 2xl:inline max-w-[14rem] truncate text-ink-500" title="${esc(catLabel(cat(d)).replaceAll(SEP, ' › '))}">${esc(cat(d).at(-1) ?? UNCAT)}</span>` : '';
+    const tags = (d.tags ?? []).slice(0, 2).map((t) => `<button data-tag="${esc(t)}" class="tag-chip hidden xl:inline-flex" title="Show documents tagged “${esc(t)}”">${hl(t)}</button>`).join('')
+      + ((d.tags?.length ?? 0) > 2 ? `<span class="hidden xl:inline text-[11px] text-ink-500" title="${esc(d.tags.slice(2).join(', '))}">+${d.tags.length - 2}</span>` : '');
+    const status = d.last_job_status === 'error' && !d.table_count ? failedChip(d) : jobBadge(d);
+    return `<article data-doc="${d.id}" draggable="${canEdit()}" class="group relative flex items-center gap-3 h-8 pl-7 pr-1 ${rowCls}">
+      ${pickBox(d, 'left-1 top-1.5')}
+      <span class="text-ink-400" aria-hidden="true">${icon('file', 'size-3.5')}</span>
+      <h3 class="flex-1 min-w-0 text-[13px] font-medium text-ink-900 truncate">
+        <a href="/doc?id=${d.id}" draggable="false" title="${esc(d.title)}" class="hover:text-brand-700 hover:underline">${hl(displayTitle(d.title))}</a></h3>
+      ${crumb}${status}${tags}
+      <span class="hidden md:inline-flex min-w-14 justify-start">${yearChip(d, true)}</span>
+      <span class="hidden sm:inline-block w-[4.5rem] text-right text-[12px] ${d.table_count ? 'text-ink-900' : 'text-ink-500'} tabular-nums" title="${plural(d.page_count, 'page')}">${tablesLabel(d)}</span>
+      <span class="hidden lg:inline-block w-[5.5rem] text-right text-[12px] ${d.valid_count ? 'text-emerald-700' : 'text-ink-400'} tabular-nums">${d.valid_count ? `${fmtNum(d.valid_count)} valid` : ''}</span>
+      <span class="hidden lg:inline-block w-24 text-right text-[11.5px] text-ink-500" title="Added to the library">${fmtDate(d.created_at)}</span>
+      ${d.has_pdf === false ? `<a href="/doc?id=${d.id}" class="chip border-amber-300 bg-amber-50 text-amber-800" title="The PDF file is missing">${icon('alert', 'size-3')}PDF</a>` : ''}
+      ${kebab(d, '!h-6')}
+    </article>`;
+  }
+
+  /** thumbnail: a card with a large first page, the title, year and counts */
+  function card(d: Doc) {
+    const status = busy(d) ? `<span class="chip border-brand-200 bg-brand-50 text-brand-700">${icon('spinner', 'size-3')}finding tables</span>`
+      : d.last_job_status === 'error' ? failedChip(d) : '';
+    return `<article data-doc="${d.id}" draggable="${canEdit()}" class="group relative flex flex-col gap-2 p-2 ${cardCls}">
+      <div class="relative">
+        ${cover(d, 'w-full aspect-[3/4]')}
+        ${pickBox(d, 'left-1 top-1')}
+        <span class="absolute right-1 top-1 z-10 bg-surface border border-ink-300 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">${kebab(d, '!h-6 !w-6')}</span>
+      </div>
+      <h3 class="text-[12.5px] font-semibold leading-snug text-ink-900 line-clamp-2 min-h-[2.5em]">
+        <a href="/doc?id=${d.id}" draggable="false" title="${esc(d.title)}" class="hover:text-brand-700 hover:underline">${hl(displayTitle(d.title))}</a></h3>
+      <div class="flex flex-wrap items-center gap-sm text-[11.5px]">
+        ${yearChip(d, true)}
+        <span class="chip border-ink-200 bg-ink-50 ${d.table_count ? 'text-ink-900' : 'text-ink-500'}" title="${plural(d.page_count, 'page')}">${tablesLabel(d)}</span>
+        ${d.valid_count ? `<a href="/tables?state=valid&docs=${d.id}" class="chip border-emerald-600/40 text-emerald-700 bg-surface hover:underline">${icon('flagOk', 'size-3')}${fmtNum(d.valid_count)}</a>` : ''}
+        ${status}
+        ${d.has_pdf === false ? `<a href="/doc?id=${d.id}" class="chip border-amber-300 bg-amber-50 text-amber-800" title="The PDF file is missing">${icon('alert', 'size-3')}PDF missing</a>` : ''}
+      </div>
+    </article>`;
+  }
+
+  /** icon: a small tile, the first page and a two-line title; details in the tooltip */
+  function tile(d: Doc) {
+    const tip = [d.title, d.year ? `Year ${d.year}` : 'No year yet', plural(d.page_count, 'page'), tablesLabel(d), d.valid_count ? `${fmtNum(d.valid_count)} valid` : ''].filter(Boolean).join(' · ');
+    const flag = d.last_job_status === 'error' && !d.table_count
+      ? `<span class="absolute right-0.5 bottom-0.5 z-10 grid place-items-center size-4 bg-red-50 border border-red-200 text-red-700" title="Finding tables failed">${icon('x', 'size-3')}</span>`
+      : busy(d) ? `<span class="absolute right-0.5 bottom-0.5 z-10 grid place-items-center size-4 bg-brand-50 border border-brand-200 text-brand-700" title="Finding tables">${icon('spinner', 'size-3')}</span>`
+      : d.has_pdf === false || yearSuspect(d.year) || !d.year ? `<span class="absolute right-0.5 bottom-0.5 z-10 grid place-items-center size-4 bg-amber-50 border border-amber-300 text-amber-800" title="${d.has_pdf === false ? 'The PDF file is missing' : d.year ? 'Check the publication year' : 'Publication year missing'}">${icon('alert', 'size-3')}</span>` : '';
+    return `<article data-doc="${d.id}" draggable="${canEdit()}" class="group relative flex flex-col items-center gap-1.5 p-2 ${cardCls}" title="${esc(tip)}">
+      <div class="relative">
+        ${cover(d, 'w-[60px] h-20')}
+        ${pickBox(d, '-left-1.5 -top-1.5')}${flag}
+      </div>
+      <h3 class="w-full text-center text-[11.5px] font-medium leading-tight text-ink-900 line-clamp-2 min-h-[2.4em] break-words">
+        <a href="/doc?id=${d.id}" draggable="false" class="hover:text-brand-700 hover:underline">${hl(displayTitle(d.title))}</a></h3>
+      <span class="absolute right-0.5 top-0.5 bg-surface border border-ink-300 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">${kebab(d, '!h-5 !w-5')}</span>
+    </article>`;
+  }
+
+  /** detail: thumbnail, title, who added it, year and tags, counts, quick actions, ⋮ menu */
+  function row(d: Doc, flat = false) {
+    const kind = kindOf(d);
     const ed = canEdit();
-    const by = d.source === 'upload'
-      ? `<span class="src-tag is-upload">Upload</span>${d.created_by_name ? `Uploaded by <b class="font-semibold text-ink-900">${esc(d.created_by_name)}</b> · ` : 'Uploaded · '}${fmtDate(d.created_at)}`
-      : `<span class="src-tag">BPS</span>${esc(KIND_LABEL[kind] ?? kind)}${d.created_by_name ? ` · imported by ${esc(d.created_by_name)}` : ''} · ${fmtDate(d.created_at)}`;
-    const year = d.year
-      ? `<span class="tag-year" title="Publication year"><span class="text-ink-500 font-normal">Year</span> ${d.year}</span>`
-      : canTag(d) ? `<button data-edit="${d.id}" class="tag-miss">${icon('x', 'size-3')}Publication year missing · Set</button>` : '';
-    const tags = (d.tags ?? []).map((t) => `<button data-tag="${esc(t)}" class="tag-chip" title="Show documents tagged “${esc(t)}”">${esc(t)}</button>`).join('');
-    return `<article data-doc="${d.id}" draggable="${ed}" class="group flex items-start gap-3 py-2.5 pl-1 pr-1 border-b border-ink-100 ${on ? 'bg-brand-50' : 'hover:bg-ink-50/70'}">
-      <input type="checkbox" data-pick="${d.id}" data-need="editor" ${on ? 'checked' : ''} aria-label="Select ${esc(d.title)}"
-        class="self-start mt-1 accent-brand-700 ${on || picked.size ? '' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}" />
-      <a href="/doc?id=${d.id}" tabindex="-1" aria-hidden="true" draggable="false" class="w-[46px] h-[62px] shrink-0 bg-ink-100 border border-ink-200 overflow-hidden">
-        <img src="${api.thumbUrl(d.id)}" loading="lazy" alt="" draggable="false" class="w-full h-full object-cover object-top"
-             onerror="this.onerror=null;${fallback ? `this.src='${esc(fallback)}'` : "this.style.visibility='hidden'"}" /></a>
+    // a BPS document has two dates: when BPS released it, and when it was added here
+    const released = d.source === 'bps' ? fmtDay(d.meta.date) : '';
+    const crumb = flat ? `<span class="text-ink-500" title="${esc(catLabel(cat(d)).replaceAll(SEP, ' › '))}">${esc(cat(d).at(-1) ?? UNCAT)}</span> · ` : '';
+    const by = crumb + (d.source === 'upload'
+      ? `<span class="src-tag is-upload">Upload</span>${d.created_by_name ? `Uploaded by <b class="font-semibold text-ink-900">${hl(d.created_by_name)}</b> · ` : 'Uploaded · '}${fmtDate(d.created_at)}`
+      : `<span class="src-tag">BPS</span>${esc(KIND_LABEL[kind] ?? kind)}${released ? ` · Released ${esc(released)}` : ''}${d.created_by_name ? ` · imported by ${hl(d.created_by_name)}` : ''} · Added ${fmtDate(d.created_at)}`);
+    const byTitle = d.source === 'bps' ? `${released ? `Released by BPS on ${released}. ` : ''}Added to the library on ${fmtDate(d.created_at)}.` : `Uploaded on ${fmtDate(d.created_at)}.`;
+    const year = yearChip(d);
+    const tags = (d.tags ?? []).map((t) => `<button data-tag="${esc(t)}" class="tag-chip" title="Show documents tagged “${esc(t)}”">${hl(t)}</button>`).join('');
+    const pdfOk = d.has_pdf !== false;
+    const quick = `<span class="flex shrink-0 items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+        <a href="/doc?id=${d.id}" draggable="false" class="btn-ghost btn-sm btn-icon text-ink-600" title="Open" aria-label="Open ${esc(displayTitle(d.title))}">${icon('external', 'size-4')}</a>
+        ${pdfOk ? `<a href="${api.pdfUrl(d.id)}" target="_blank" rel="noopener" draggable="false" class="btn-ghost btn-sm btn-icon text-ink-600" title="Download PDF" aria-label="Download PDF of ${esc(displayTitle(d.title))}">${icon('download', 'size-4')}</a>` : ''}
+        ${ed ? `<button data-move="${d.id}" class="btn-ghost btn-sm btn-icon text-ink-600" title="Move to Category…" aria-label="Move ${esc(displayTitle(d.title))} to a category">${icon('folder', 'size-4')}</button>` : ''}</span>`;
+    return `<article data-doc="${d.id}" draggable="${ed}" class="group flex items-start gap-3 py-2.5 pl-1 pr-1 ${rowCls}">
+      <div class="relative shrink-0">
+        ${cover(d, 'w-[46px] h-[62px]')}
+        ${pickBox(d, 'left-0.5 top-0.5')}
+      </div>
       <div class="flex-1 min-w-0">
         <h3 class="text-[13.5px] font-semibold leading-snug text-ink-900 truncate">
-          <a href="/doc?id=${d.id}" draggable="false" class="hover:text-brand-700 hover:underline">${esc(d.title)}</a></h3>
-        <div class="text-[11.5px] text-ink-600 mt-px truncate">${by}</div>
+          <a href="/doc?id=${d.id}" draggable="false" title="${esc(d.title)}" class="hover:text-brand-700 hover:underline">${hl(displayTitle(d.title))}</a></h3>
+        <div class="text-[11.5px] text-ink-600 mt-px truncate" title="${esc(byTitle)}">${by}</div>
         <div class="flex flex-wrap items-center gap-sm mt-1.5">
-          ${year}${tags}${canTag(d) ? `<button data-edit="${d.id}" class="tag-add" title="Edit details and tags">+ Tag</button>` : ''}
+          ${year}${tags}${canTag(d) ? `<button data-edit="${d.id}" class="tag-add ${d.tags?.length ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100' : ''}" title="Edit details and tags">+ Tag</button>` : ''}
           <span class="w-px h-3.5 bg-ink-200 mx-0.5" aria-hidden="true"></span>
           <span class="chip border-ink-200 bg-ink-50 text-ink-700">${plural(d.page_count, 'page')}</span>
-          <span class="chip border-ink-200 bg-ink-50 ${d.table_count ? 'text-ink-900' : 'text-ink-500'}">${plural(d.table_count ?? 0, 'table')}</span>
-          ${d.valid_count ? `<a href="/tables?state=valid&docs=${d.id}" class="chip border-emerald-600/40 text-emerald-700 bg-surface hover:underline">${icon('flagOk', 'size-3')}${d.valid_count} valid</a>` : ''}
+          ${d.last_job_status === 'error' && !d.table_count ? '' : `<span class="chip border-ink-200 bg-ink-50 ${d.table_count ? 'text-ink-900' : 'text-ink-500'}">${plural(d.table_count ?? 0, 'table')}</span>`}
+          ${d.valid_count ? `<a href="/tables?state=valid&docs=${d.id}" class="chip border-emerald-600/40 text-emerald-700 bg-surface hover:underline">${icon('flagOk', 'size-3')}${fmtNum(d.valid_count)} valid</a>` : ''}
           ${jobBadge(d)}
           ${d.has_pdf === false ? `<a href="/doc?id=${d.id}" class="chip border-amber-300 bg-amber-50 text-amber-800" title="The PDF file is missing (a data-only restore). Open the document to download it from BPS or upload it.">${icon('alert', 'size-3')}PDF missing</a>` : ''}
         </div>
       </div>
-      <button data-kebab="${d.id}" class="btn-ghost btn-sm btn-icon shrink-0 text-ink-600" title="Actions (Menu key)" aria-haspopup="menu">${icon('kebab', 'size-4')}</button>
+      ${quick}
+      ${kebab(d)}
     </article>`;
   }
 
-  function groupHead(path: string[], n: number) {
+  /** group headings stick under the bar while their rows scroll by */
+  const HEAD = 'sticky top-[var(--bar-h,2.5rem)] z-[15] bg-surface/95 backdrop-blur-sm -mx-4 px-4 pt-3 pb-1.5 border-b border-ink-300 text-[12.5px] font-semibold';
+  function groupHead(path: string[], n: number, solo = false) {
     const base = Array.isArray(sel) ? sel.length : 0;
     const label = path.length
       ? path.map((p, i) => `<span class="${i < base ? 'text-ink-500' : 'text-ink-800'}">${esc(p)}</span>`).join('<span class="text-ink-400 px-1" aria-hidden="true">›</span>')
       : `<span class="text-ink-800">${UNCAT}</span>`;
-    return `<h2 class="flex items-center gap-md pt-4 pb-1.5 border-b border-ink-300 text-[12.5px] font-semibold">
+    // the only group is the category already shown in the breadcrumbs: no second heading
+    if (solo) return `<h2 class="sr-only">${esc(path.length ? catLabel(path) : UNCAT)}</h2>`;
+    return `<h2 class="flex items-center gap-md ${HEAD}">
       <button data-go="${esc(path.length ? pathKey(path) : 'uncat')}" class="hover:underline text-left">${label}</button>
       <span class="ml-auto text-[11.5px] font-normal text-ink-500">${plural(n, 'document')}</span></h2>`;
   }
 
+  /** ids of the rows on screen, in order (for Shift-click ranges and select all) */
+  let shown: string[] = [];
+
+  const renderTotals = () => {
+    $('#totals').textContent = docs.length ? `${plural(docs.length, 'document')} · ${plural(docs.reduce((n, d) => n + (d.table_count ?? 0), 0), 'table')}` : '';
+  };
+
   function renderList() {
     const { ds, inNode, f } = shownDocs();
-    count.textContent = f ? `${ds.length} of ${plural(inNode, 'document')}` : plural(inNode, 'document');
-    $('#totals').textContent = docs.length ? `${plural(docs.length, 'document')} · ${plural(docs.reduce((n, d) => n + (d.table_count ?? 0), 0), 'table')}` : '';
+    count.textContent = f ? `${fmtNum(ds.length)} of ${plural(inNode, 'document')}` : plural(inNode, 'document');
+    renderTotals();
     empty.classList.toggle('hidden', docs.length > 0);
     list.classList.toggle('hidden', docs.length === 0);
     if (!ds.length) {
@@ -515,7 +815,9 @@ import Icon from '../components/Icon.astro';
         <button id="clearf" class="btn-line btn-sm ml-2">Clear Search</button>` : filtered ? `No documents match the filters here.
         <button id="clearff" class="btn-line btn-sm ml-2">Clear Filters</button>` : 'No documents in this category.'}</div>`;
       $('#clearff')?.addEventListener('click', () => { Object.values(ff).forEach((s) => s.clear()); writeUrl(); render(); });
-      $('#clearf')?.addEventListener('click', () => { ($('#filter') as HTMLInputElement).value = ''; render(); });
+      $('#clearf')?.addEventListener('click', () => { clearSearch(); $('#filter').focus(); });
+      shown = []; plan = []; done = 0; lastQuery = '';
+      more.classList.add('hidden');
       return;
     }
     const gs = groups(ds);
@@ -540,7 +842,132 @@ import Icon from '../components/Icon.astro';
       });
       $('#dismiss-missing')?.addEventListener('click', () => (banner.className = 'hidden'));
     }
-    list.innerHTML = gs.map((g) => `<section aria-label="${esc(catLabel(g.path))}">${groupHead(g.path, g.items.length)}${g.items.map(row).join('')}</section>`).join('');
+    flat = sort !== 'cat';
+    plan = flat ? [{ path: null, items: ds }] : gs;
+    shown = plan.flatMap((g) => g.items.map((d) => d.id));
+    // the same question as before (a poll, an edit): keep as many rows drawn and the scroll position; a new question starts at the top
+    const q = JSON.stringify([sel, Object.values(ff).map((s) => [...s]), terms, sort, view]);
+    const same = q === lastQuery;
+    const keep = same ? Math.max(done, PAGE[view]) : PAGE[view];
+    const top = main.scrollTop;
+    lastQuery = q;
+    list.innerHTML = '';
+    done = 0;
+    drawMore(keep);
+    if (same) main.scrollTop = top;
+    syncPicks();
+    fill();
+  }
+
+  // ------------------------------------------------------------ drawing the rows a page at a time
+  /** the documents on screen: one block per category group (path), or a single flat block when sorted */
+  let plan: { path: string[] | null; items: Doc[] }[] = [];
+  let flat = false;
+  /** how many documents are drawn so far (in plan order) */
+  let done = 0;
+  let lastQuery = '';
+  /** a page: icons are small, details are tall */
+  const PAGE: Record<View, number> = { icon: 120, thumbnail: 60, compact: 150, detail: 60 };
+  const main = $('#main-list'), more = $('#more');
+  const GRID: Record<View, string> = {
+    icon: 'grid grid-cols-[repeat(auto-fill,116px)] gap-2 pt-3',
+    thumbnail: 'grid grid-cols-[repeat(auto-fill,184px)] gap-3 pt-3',
+    compact: '', detail: '',
+  };
+
+  function drawMore(n: number) {
+    const total = shown.length;
+    const end = Math.min(total, done + n);
+    const solo = !flat && plan.length === 1 && (sel === 'uncat' ? !plan[0]!.path!.length : Array.isArray(sel) && pathKey(plan[0]!.path!) === pathKey(sel));
+    while (done < end) {
+      let k = done, bi = 0;
+      while (k >= plan[bi]!.items.length) { k -= plan[bi]!.items.length; bi++; }
+      const blk = plan[bi]!;
+      const take = Math.min(blk.items.length - k, end - done);
+      const html = blk.items.slice(k, k + take).map((d) => item(d, flat)).join('');
+      if (k > 0) list.querySelector('section:last-of-type [data-rows]')!.insertAdjacentHTML('beforeend', html);
+      else {
+        const head = blk.path
+          ? groupHead(blk.path, blk.items.length, solo)
+          : `<h2 class="${HEAD} text-ink-800 flex items-center gap-md">Sorted by ${SORT_LABEL[sort]}
+              <button data-sort-reset class="btn-ghost btn-sm !h-6 font-normal text-[12px]">Group by Category</button></h2>`;
+        list.insertAdjacentHTML('beforeend', `<section aria-label="${esc(blk.path ? catLabel(blk.path) : 'Documents')}">${head}<div data-rows class="${GRID[view]}">${html}</div></section>`);
+      }
+      done += take;
+    }
+    const left = total - done;
+    more.classList.toggle('hidden', left <= 0);
+    more.querySelector('button')!.textContent = `Show ${fmtNum(Math.min(left, PAGE[view]))} More (${fmtNum(left)} left)`;
+    rove();
+  }
+
+  // the sticky bar can wrap to two lines: group headings stick right under it
+  const bar = main.querySelector<HTMLElement>('.sticky')!;
+  new ResizeObserver(() => main.style.setProperty('--bar-h', `${bar.offsetHeight}px`)).observe(bar);
+
+  // ------------------------------------------------------------ keyboard: one tab stop in the list, arrows move between documents
+  /** the document that holds the tab stop */
+  let cur: string | null = null;
+  const docEl = (id: string | null) => (id ? list.querySelector<HTMLElement>(`[data-doc="${CSS.escape(id)}"]`) : null);
+  function rove() {
+    const t = docEl(cur) ?? list.querySelector<HTMLElement>('[data-doc]');
+    for (const e of $$<HTMLElement>('[data-doc][tabindex="0"]', list)) if (e !== t) e.tabIndex = -1;
+    if (t) t.tabIndex = 0;
+  }
+  /** put the focus on a document, drawing more rows first when it is not on screen yet */
+  function focusDoc(id: string | undefined) {
+    if (!id) return;
+    const i = shown.indexOf(id);
+    if (i < 0) return;
+    while (done <= i && done < shown.length) drawMore(PAGE[view]);
+    cur = id;
+    rove();
+    docEl(id)?.focus();
+  }
+
+  /** keeps drawing while the end of the list is near the screen */
+  function fill() {
+    let guard = 0;
+    while (done < shown.length && guard++ < 40 && more.getBoundingClientRect().top < main.getBoundingClientRect().bottom + 800) drawMore(PAGE[view]);
+  }
+  new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) fill(); }, { root: main, rootMargin: '800px' }).observe(more);
+  more.querySelector('button')!.addEventListener('click', () => drawMore(PAGE[view]));
+
+  /** the checkboxes follow `picked` without redrawing the rows (keeps focus and scroll) */
+  function syncPicks() {
+    list.toggleAttribute('data-sel', picked.size > 0);
+    for (const c of $$<HTMLInputElement>('[data-pick]', list)) { const on = picked.has(c.dataset.pick!); if (c.checked !== on) c.checked = on; }
+  }
+
+  /** a poll that changed only the numbers or the job state of some documents: redraw just those rows */
+  const LOCAL = new Set(['last_job_status', 'last_job_error', 'page_count', 'pages', 'table_count', 'valid_count', 'updated_at']);
+  function localChanges(a: Doc[], b: Doc[]): Doc[] | null {
+    if (a.length !== b.length) return null;
+    const changed: Doc[] = [];
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i] as any, y = b[i] as any;
+      if (x.id !== y.id) return null;
+      let diff = false;
+      for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
+        if (JSON.stringify(x[k]) === JSON.stringify(y[k])) continue;
+        if (!LOCAL.has(k) || (sort === 'tables' && k === 'table_count')) return null;
+        diff = true;
+      }
+      if (diff) changed.push(b[i]!);
+    }
+    return changed;
+  }
+  function patchRows(changed: Doc[]) {
+    const had = (document.activeElement as HTMLElement | null)?.closest?.('[data-doc]') === document.activeElement ? (document.activeElement as HTMLElement).dataset?.doc : undefined;
+    queueMicrotask(() => { if (had && list.contains(docEl(had)) && document.activeElement === document.body) docEl(had)?.focus(); });
+    for (const d of changed) list.querySelector(`[data-doc="${d.id}"]`)?.replaceWith(Object.assign(document.createElement('div'), { innerHTML: item(d, flat) }).firstElementChild!);
+    renderTotals();
+    rove(); syncPicks();
+  }
+
+  function clearSearch() {
+    $<HTMLInputElement>('#filter').value = '';
+    writeUrl(); render();
   }
 
   function renderCrumbs() {
@@ -560,21 +987,35 @@ import Icon from '../components/Icon.astro';
     $('#selcount').textContent = `${picked.size} selected`;
   }
 
+  function renderViews() {
+    for (const b of $$<HTMLButtonElement>('[data-view]', $('#views'))) {
+      const on = b.dataset.view === view;
+      b.setAttribute('aria-pressed', String(on));
+      b.classList.toggle('!bg-brand-100', on);
+      b.classList.toggle('!text-brand-700', on);
+    }
+  }
+
   function render() {
     // a category that no longer exists (moved / renamed elsewhere) falls back to "All"
     if (Array.isArray(sel) && !docs.some((d) => isUnder(cat(d), sel as string[]))) sel = null;
     for (const id of picked) if (!docs.some((d) => d.id === id)) picked.delete(id);
     // the tree counts follow the filters; the filter counts follow the open category
     root = buildTree(docs.filter((d) => facetOk(d)).map((d) => ({ category: cat(d) })));
-    renderTree(); renderFacets(); renderCrumbs(); renderList(); renderSel();
+    renderTree(); renderFacets(); renderCrumbs(); renderList(); renderSel(); renderViews();
     $('#catlist').innerHTML = allPaths(fullTree()).map((p) => `<option value="${esc(p.join(SEP))}"></option>`).join('');
     $('#taglist').innerHTML = allTags().map((t) => `<option value="${esc(t)}"></option>`).join('');
   }
 
+  let loaded = false;
   async function load() {
     try {
-      docs = await api.documents();
-      render();
+      const next = await api.documents();
+      // a poll that only moved job states and counts redraws just those rows
+      const changed = loaded ? localChanges(docs, next) : null;
+      docs = next;
+      if (changed === null) render(); else if (changed.length) patchRows(changed);
+      loaded = true;
       if (docs.some((d) => d.last_job_status === 'running' || d.last_job_status === 'queued')) setTimeout(load, 3000);
     } catch (e: any) {
       list.innerHTML = `<div class="p-8 text-center text-[13px]"><p class="text-red-700">${esc(e.message)}</p>
@@ -817,19 +1258,111 @@ import Icon from '../components/Icon.astro';
   });
 
   // ------------------------------------------------------------ list actions
-  $('#filter').addEventListener('input', debounce(render, 120));
+  const filterBox = $<HTMLInputElement>('#filter');
+  filterBox.addEventListener('input', debounce(() => { writeUrl(); render(); }, 120));
+  filterBox.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (filterBox.value) { e.preventDefault(); clearSearch(); } else filterBox.blur();
+  });
+  $('#sort').addEventListener('change', (e) => { sort = (e.target as HTMLSelectElement).value as Sort; writeUrl(); render(); });
+  $('#views').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-view]');
+    if (!b) return;
+    view = b.dataset.view as View;
+    localStorage.setItem('lib-view', view);
+    writeUrl(); render();
+  });
+  // "/" jumps to the search box (not while typing somewhere, or with a dialog open)
+  addEventListener('keydown', (e) => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
+    const t = e.target as HTMLElement;
+    if (t.closest('input, textarea, select, [contenteditable]')) return;
+    e.preventDefault(); filterBox.focus(); filterBox.select();
+  });
   $('#crumbs').addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-go]');
     if (b) select(b.dataset.go === 'all' ? null : JSON.parse(b.dataset.go!));
   });
-  $('#sel-move').addEventListener('click', () => moveDocs([...picked]));
-  $('#sel-clear').addEventListener('click', () => { picked.clear(); render(); });
 
+  // ---- bulk actions (the bar above the list)
+  const pickedDocs = () => docs.filter((d) => picked.has(d.id));
+  $('#sel-move').addEventListener('click', () => moveDocs([...picked]));
+  $('#sel-clear').addEventListener('click', () => { picked.clear(); anchor = null; render(); });
+  $('#sel-find').addEventListener('click', async () => {
+    const ds = pickedDocs().filter((d) => d.last_job_status !== 'running' && d.last_job_status !== 'queued');
+    if (!ds.length) return toast('These documents are already being searched.', 'info');
+    try {
+      for (const d of ds) await api.startJob(d.id, 'auto', null);
+      dispatchEvent(new Event('tdp-queue'));
+      toast(`Finding tables in ${plural(ds.length, 'document')}.`, 'ok', { action: { label: 'Open Queue', run: () => { location.href = '/queue'; } } });
+    } catch (er) { toastError(er); }
+    await load();
+  });
+  $('#sel-pdf').addEventListener('click', () => {
+    const ds = pickedDocs().filter((d) => d.has_pdf !== false);
+    if (!ds.length) return toast('None of the selected documents has a PDF file.', 'info');
+    // one download per file; the browser may ask once to allow several
+    ds.forEach((d, i) => setTimeout(() => {
+      const a = document.createElement('a');
+      a.href = api.pdfUrl(d.id); a.download = d.filename || `${d.id}.pdf`;
+      document.body.append(a); a.click(); a.remove();
+    }, i * 250));
+    if (ds.length < picked.size) toast(`${plural(picked.size - ds.length, 'document')} skipped: no PDF file.`, 'info');
+  });
+  $('#sel-del').addEventListener('click', () => delMany(pickedDocs()));
+
+  // add tags to every selected document the user may tag
+  const tagdlg = $<HTMLDialogElement>('#tagdlg');
+  let bulkTags: TagInput | null = null;
+  let bulkDocs: Doc[] = [];
+  $('#sel-tag').addEventListener('click', () => {
+    const ds = pickedDocs().filter(canTag);
+    if (!ds.length) return toast('Only an admin can tag documents from BPS.', 'info');
+    bulkDocs = ds;
+    const skipped = picked.size - ds.length;
+    $('#tg-t').textContent = ds.length === 1 ? 'Add Tags' : `Add Tags to ${plural(ds.length, 'Document')}`;
+    $('#tg-sub').textContent = skipped ? `${plural(skipped, 'selected document')} from BPS will be skipped (only an admin can tag those).` : 'The tags are added to every selected document.';
+    bulkTags = tagInput($('#tg-tags'), [], allTags(), 'Tags to add');
+    $('#tg-tags input')!.setAttribute('aria-labelledby', 'tg-l');
+    tagdlg.showModal();
+    $<HTMLInputElement>('#tg-tags input').focus();
+  });
+  tagdlg.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[data-close]') || e.target === tagdlg) tagdlg.close(); });
+  $('#tgform').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    bulkTags?.flush();
+    const add = bulkTags?.get() ?? [];
+    if (!add.length) return;
+    const prev = bulkDocs.map((d) => ({ id: d.id, tags: d.tags ?? [] }));
+    try {
+      for (const d of bulkDocs) await api.patchDocument(d.id, { tags: cleanTags([...(d.tags ?? []), ...add]) });
+      tagdlg.close();
+      await load();
+      toast(`Tagged ${plural(prev.length, 'document')}: ${add.join(', ')}`, 'ok', { action: { label: 'Undo', run: async () => {
+        for (const p of prev) await api.patchDocument(p.id, { tags: p.tags });
+        await load();
+      } } });
+    } catch (er) { toastError(er); await load(); }
+  });
+
+  // click on the checkbox: Shift extends the selection from the last one picked to this row
+  let shiftPick = false;
+  list.addEventListener('click', (e) => { shiftPick = !!(e.target as HTMLElement).closest('[data-pick]') && (e as MouseEvent).shiftKey; }, true);
   list.addEventListener('change', (e) => {
     const c = (e.target as HTMLElement).closest<HTMLInputElement>('[data-pick]');
     if (!c) return;
-    c.checked ? picked.add(c.dataset.pick!) : picked.delete(c.dataset.pick!);
-    renderList(); renderSel();
+    const id = c.dataset.pick!;
+    const a = anchor ? shown.indexOf(anchor) : -1, b = shown.indexOf(id);
+    if (shiftPick && a >= 0 && b >= 0) shown.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((x) => (c.checked ? picked.add(x) : picked.delete(x)));
+    else c.checked ? picked.add(id) : picked.delete(id);
+    anchor = id;
+    syncPicks(); renderSel();
+  });
+  // Ctrl/Cmd-A inside the list selects every document on screen
+  list.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && canEdit() && !(e.target as HTMLElement).closest('input:not([data-pick]), textarea, select')) {
+      e.preventDefault(); shown.forEach((id) => picked.add(id)); syncPicks(); renderSel();
+    }
   });
 
   // delete = deferred (soft) delete with Undo, no confirmation dialog
@@ -841,6 +1374,22 @@ import Icon from '../components/Icon.astro';
       render();
       toast(`Deleted “${d.title.slice(0, 60)}”`, 'info', { action: { label: 'Undo', run: async () => { await api.restoreDocument(d.id); await load(); } } });
     } catch (er) { toastError(er); }
+  }
+
+  async function delMany(ds: Doc[]) {
+    if (!ds.length) return;
+    if (ds.length === 1) return del(ds[0]!);
+    try {
+      for (const d of ds) await api.deleteDocument(d.id);
+      const gone = new Set(ds.map((d) => d.id));
+      docs = docs.filter((x) => !gone.has(x.id));
+      picked.clear();
+      render();
+      toast(`Deleted ${plural(ds.length, 'document')}`, 'info', { action: { label: 'Undo', run: async () => {
+        for (const d of ds) await api.restoreDocument(d.id);
+        await load();
+      } } });
+    } catch (er) { toastError(er); await load(); }
   }
 
   async function findAgain(d: Doc) {
@@ -855,6 +1404,15 @@ import Icon from '../components/Icon.astro';
     const t = e.target as HTMLElement;
     const go = t.closest<HTMLElement>('[data-go]');
     if (go) return select(go.dataset.go === 'uncat' ? 'uncat' : JSON.parse(go.dataset.go!));
+    const retry = t.closest<HTMLButtonElement>('[data-retry]');
+    if (retry) {
+      const d = docs.find((x) => x.id === retry.dataset.retry);
+      if (d) { retry.disabled = true; findAgain(d).finally(() => { retry.disabled = false; }); }
+      return;
+    }
+    if (t.closest('[data-sort-reset]')) { sort = 'cat'; $<HTMLSelectElement>('#sort').value = sort; writeUrl(); render(); return; }
+    const mv = t.closest<HTMLElement>('[data-move]');
+    if (mv) return moveDocs(picked.has(mv.dataset.move!) ? [...picked] : [mv.dataset.move!]);
     const ed = t.closest<HTMLElement>('[data-edit]');
     if (ed) return openEdit(ed.dataset.edit!, ed.classList.contains('tag-add'));
     const tag = t.closest<HTMLElement>('[data-tag]');
@@ -892,6 +1450,117 @@ import Icon from '../components/Icon.astro';
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-doc]');
     if (el && isMenuKey(e)) { e.preventDefault(); docMenu(el.querySelector<HTMLElement>('[data-kebab]') ?? el, el.dataset.doc!); }
   });
+
+  // ---- arrow keys on the documents (the document itself has the focus, not a button inside it)
+  const GRIDVIEW = () => view === 'icon' || view === 'thumbnail';
+  /** the neighbour above or below in a grid: the nearest document in the next row */
+  function vertical(el: HTMLElement, dir: 1 | -1): string | undefined {
+    const r = el.getBoundingClientRect();
+    let best: HTMLElement | undefined, score = Infinity;
+    for (const c of $$<HTMLElement>('[data-doc]', list)) {
+      const b = c.getBoundingClientRect();
+      if (dir > 0 ? b.top < r.bottom - 1 : b.bottom > r.top + 1) continue;
+      const s = Math.abs(b.top - r.top) * 1000 + Math.abs(b.left - r.left);
+      if (s < score) { score = s; best = c; }
+    }
+    return best?.dataset.doc;
+  }
+  /** select the documents between the anchor and this one (Shift + arrow) */
+  function extend(from: string, to: string) {
+    anchor ??= from;
+    const a = shown.indexOf(anchor), b = shown.indexOf(to);
+    if (a < 0 || b < 0) return;
+    picked.clear();
+    shown.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((x) => picked.add(x));
+    syncPicks(); renderSel();
+  }
+  list.addEventListener('keydown', (e) => {
+    const el = e.target as HTMLElement;
+    if (!el.matches('[data-doc]') || e.altKey || e.ctrlKey || e.metaKey) return;
+    const id = el.dataset.doc!, i = shown.indexOf(id);
+    const d = docs.find((x) => x.id === id);
+    if (!d || i < 0) return;
+    const ed = canEdit();
+    const grid = GRIDVIEW();
+    let to: string | undefined;
+    switch (e.key) {
+      case 'ArrowDown': to = grid ? vertical(el, 1) ?? (done < shown.length ? (drawMore(PAGE[view]), vertical(el, 1)) : undefined) : shown[i + 1]; break;
+      case 'ArrowUp': to = grid ? vertical(el, -1) : shown[i - 1]; break;
+      case 'ArrowRight': if (grid) to = shown[i + 1]; else return; break;
+      case 'ArrowLeft': if (grid) to = shown[i - 1]; else return; break;
+      case 'Home': to = shown[0]; break;
+      case 'End': to = shown.at(-1); break;
+      case 'Enter': e.preventDefault(); location.href = `/doc?id=${id}`; return;
+      case ' ':
+        e.preventDefault();
+        if (!ed) return;
+        picked.has(id) ? picked.delete(id) : picked.add(id);
+        anchor = id; syncPicks(); renderSel();
+        return;
+      case 'Escape':
+        if (picked.size) { e.preventDefault(); picked.clear(); anchor = null; syncPicks(); renderSel(); }
+        return;
+      case 't': case 'T': if (ed && canTag(d)) { e.preventDefault(); openEdit(id, true); } return;
+      case 'm': case 'M': if (ed) { e.preventDefault(); moveDocs(picked.has(id) ? [...picked] : [id]).finally(() => focusDoc(id)); } return;
+      case 'Delete': case 'Backspace':
+        if (!ed) return;
+        e.preventDefault();
+        { const many = picked.has(id) && picked.size > 1;
+          const rest = shown.filter((x) => x !== id && !(many && picked.has(x)));
+          const next = rest.find((x) => shown.indexOf(x) > i) ?? rest.at(-1);
+          delMany(many ? pickedDocs() : [d]).finally(() => focusDoc(docs.some((x) => x.id === id) ? id : next)); }
+        return;
+      default: return;
+    }
+    e.preventDefault();
+    if (!to) return;
+    if (e.key === 'End') while (done < shown.length) drawMore(PAGE[view]);
+    if (e.shiftKey && ed) extend(id, to);
+    else if (!e.shiftKey) anchor = null;
+    focusDoc(to);
+  });
+  filterBox.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' && shown.length) { e.preventDefault(); focusDoc(cur && shown.includes(cur) ? cur : shown[0]); }
+  });
+  // "?" lists the shortcuts
+  const keysdlg = $<HTMLDialogElement>('#keysdlg');
+  keysdlg.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[data-close]') || e.target === keysdlg) keysdlg.close(); });
+  addEventListener('keydown', (e) => {
+    if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
+    if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return;
+    e.preventDefault(); keysdlg.showModal();
+  });
+
+  // ---- the sidebar: drag the grip (or use the arrow keys) to resize; the width is kept in this browser
+  const side = $('#side'), grip = $('#grip');
+  const SIDE = { min: 200, max: 480, def: 256 };
+  const setSide = (w: number, save = true) => {
+    w = Math.round(Math.max(SIDE.min, Math.min(SIDE.max, w)));
+    side.style.width = `${w}px`;
+    grip.setAttribute('aria-valuenow', String(w)); grip.setAttribute('aria-valuemin', String(SIDE.min)); grip.setAttribute('aria-valuemax', String(SIDE.max));
+    if (save) localStorage.setItem('lib-side', String(w));
+  };
+  setSide(+(localStorage.getItem('lib-side') || SIDE.def), false);
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); grip.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, w0 = side.offsetWidth;
+    const move = (m: PointerEvent) => setSide(w0 + m.clientX - x0, false);
+    const up = () => { grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); setSide(side.offsetWidth); };
+    grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up);
+  });
+  grip.addEventListener('dblclick', () => setSide(SIDE.def));
+  grip.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 48 : 16;
+    if (e.key === 'ArrowLeft') setSide(side.offsetWidth - step);
+    else if (e.key === 'ArrowRight') setSide(side.offsetWidth + step);
+    else if (e.key === 'Home') setSide(SIDE.def);
+    else return;
+    e.preventDefault();
+  });
+  // the drag tip can be dismissed for good
+  const hint = $('#side-hint');
+  hint.classList.toggle('hidden', localStorage.getItem('lib-hint') === 'off');
+  $('#hint-x').addEventListener('click', () => { localStorage.setItem('lib-hint', 'off'); hint.classList.add('hidden'); });
 
   addEventListener('popstate', () => { readUrl(); render(); });
   readUrl();

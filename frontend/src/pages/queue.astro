@@ -153,10 +153,14 @@ import Icon from '../components/Icon.astro';
       const left = it.pages_done && it.pages_total && el > 5 ? (el / it.pages_done) * (it.pages_total - it.pages_done) : 0;
       return steps(it) + bar(pct) + `<div class="text-[11px] text-ink-600 mt-0.5">Page ${it.pages_done ?? 0} of ${it.pages_total ?? '?'}${left > 30 ? ` · about ${Math.ceil(left / 60)} min left` : ''}</div>`;
     } else if (it.status === 'done') detail = `${icon('check', 'size-3 inline')} Done${dur(it.started_at, it.finished_at) ? ` in ${dur(it.started_at, it.finished_at)}` : ''}${it.pages_total ? ` · ${plural(it.pages_total, 'page')}` : ''}`;
+    if (it.status === 'done' && it.warning?.startsWith('Warning:')) detail += `<div class="text-[11.5px] text-amber-800 mt-0.5">${icon('alert', 'size-3 inline')} ${esc(it.warning)}</div>`;
     else if (it.status === 'cancelled') detail = 'Cancelled';
-    else if (it.status === 'error') return steps(it) + `<div class="text-[11.5px] text-red-800 mt-1"><b>${it.type === 'import' && !it.document_id ? 'Download failed:' : 'Failed:'}</b> ${esc(it.error ?? 'unknown error')}</div>`;
+    else if (it.status === 'error') return steps(it) + `<div class="text-[11.5px] text-red-800 mt-1"><b>${it.type === 'import' && !it.document_id ? 'Download failed:' : 'Failed:'}</b> ${esc(it.error ?? 'unknown error')}</div>`
+      + (needsOcr(it) ? `<div class="text-[11.5px] text-ink-600 mt-0.5">The PDF is downloaded. Scan Text Pages Only finds the tables on the other pages; the tables on the pages that need OCR will be missing.</div>` : '');
     return steps(it) + `<div class="text-[11px] text-ink-600 mt-1">${detail}</div>`;
   }
+
+  const needsOcr = (it: QueueItem) => it.status === 'error' && !!it.job_id && !!it.document_id && /Needs OCR/.test(it.error ?? '');
 
   const SOURCE: Record<QueueItem['source'], string> = { import: 'BPS import', upload: 'Upload', rerun: 'Find tables again' };
   const STATUS: Record<string, string> = { queued: 'Waiting', downloading: 'Running', processing: 'Running', extracting: 'Running', done: 'Done', error: 'Failed', cancelled: 'Cancelled' };
@@ -169,7 +173,8 @@ import Icon from '../components/Icon.astro';
     if (it.group === 'waiting') acts = (it.type === 'import' ? btn('up', icon('arrowUp', 'size-3.5'), `title="Move up" aria-label="Move up" ${first ? 'disabled' : ''}`) : '') + btn('cancel', 'Cancel');
     else if (it.group === 'running') acts = btn('cancel', 'Cancel');
     else if (it.status === 'done') acts = (it.document_id ? `<a href="/doc?id=${it.document_id}" class="btn-primary btn-sm">Open</a>` : '') + btn('remove', 'Remove');
-    else acts = btn('retry', `${icon('reset', 'size-3.5')}Retry`) + btn('remove', 'Remove');
+    else acts = (needsOcr(it) ? `<button data-act="textonly" data-type="job" data-id="${it.job_id}" class="btn-line btn-sm" title="Skips the pages without a text layer: their tables will be missing">Scan Text Pages Only</button>` : '')
+      + btn('retry', `${icon('reset', 'size-3.5')}Retry`) + btn('remove', 'Remove');
     const title = it.document_id && it.status === 'done' ? `<a href="/doc?id=${it.document_id}" class="hover:underline hover:text-brand-700">${esc(it.title)}</a>` : esc(it.title);
     return `<tr class="border-b border-ink-100 align-middle ${it.status === 'error' ? 'bg-red-50/50' : ''}">
       <td class="px-2 py-2"><div class="w-8 h-11 bg-ink-100 border border-ink-200 overflow-hidden">${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" class="w-full h-full object-cover object-top" onerror="this.style.visibility='hidden'" />` : ''}</div></td>
@@ -199,6 +204,7 @@ import Icon from '../components/Icon.astro';
       } else {
         if (act === 'cancel') await api.cancelJob(id);
         else if (act === 'retry') await api.retryJob(id);
+        else if (act === 'textonly') await api.retryJob(id, true);
         else if (act === 'remove') await api.dismissJob(id);
       }
       dispatchEvent(new Event('tdp-queue'));

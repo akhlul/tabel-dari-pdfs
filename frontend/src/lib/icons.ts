@@ -61,6 +61,10 @@ const P: Record<string, string> = {
   arrowUp: '<path d="M12 19V5"/><path d="m6 11 6-6 6 6"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   grid: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
+  // library views: small icons, thumbnails (grid), compact lines, detail rows
+  viewIcon: '<rect x="3" y="3" width="4" height="4"/><rect x="10" y="3" width="4" height="4"/><rect x="17" y="3" width="4" height="4"/><rect x="3" y="10" width="4" height="4"/><rect x="10" y="10" width="4" height="4"/><rect x="17" y="10" width="4" height="4"/><rect x="3" y="17" width="4" height="4"/><rect x="10" y="17" width="4" height="4"/><rect x="17" y="17" width="4" height="4"/>',
+  viewCompact: '<path d="M3 5h18M3 9.7h18M3 14.3h18M3 19h18"/>',
+  viewDetail: '<rect x="3" y="3" width="5" height="7"/><path d="M11 4h10M11 9h6"/><rect x="3" y="14" width="5" height="7"/><path d="M11 15h10M11 20h6"/>',
 };
 
 export function icon(name: keyof typeof P | string, cls = 'size-4'): string {

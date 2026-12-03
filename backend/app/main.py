@@ -27,6 +27,7 @@ auth.init()
 app.add_middleware(auth.AuthMiddleware)  # login, roles, CSRF, rate limits: see auth.py
 app.include_router(auth.router)
 app.include_router(auth.users_router)
+app.include_router(auth.prefs_router)
 app.include_router(api_v1.router)
 app.include_router(tables_router)
 app.include_router(queue_router)
@@ -174,7 +175,8 @@ def list_documents(request: Request, q: str = ""):
     sql = """
       SELECT d.*, (SELECT COUNT(*) FROM tables t WHERE t.document_id=d.id AND t.deleted=0) AS table_count,
              (SELECT COUNT(*) FROM tables t WHERE t.document_id=d.id AND t.deleted=0 AND t.status='valid') AS valid_count,
-             (SELECT status FROM jobs j WHERE j.document_id=d.id ORDER BY created_at DESC LIMIT 1) AS last_job_status
+             (SELECT status FROM jobs j WHERE j.document_id=d.id ORDER BY created_at DESC LIMIT 1) AS last_job_status,
+             (SELECT error FROM jobs j WHERE j.document_id=d.id ORDER BY created_at DESC LIMIT 1) AS last_job_error
       FROM documents d {where} ORDER BY d.updated_at DESC"""
     where = PUBLIC_DOC_SQL if auth.is_public(request) else "d.deleted_at IS NULL"
     with db.db() as con:
@@ -188,7 +190,7 @@ def list_documents(request: Request, q: str = ""):
         d["has_pdf"] = has_pdf(d["id"])  # a data-only restore leaves documents without their PDF until refetched
     if auth.is_public(request):  # visitors see only the valid tables, and not who did what
         for d in docs:
-            d.update(table_count=d["valid_count"], last_job_status=None)
+            d.update(table_count=d["valid_count"], last_job_status=None, last_job_error=None)
             d.pop("created_by", None)
             d.pop("updated_by", None)
     else:
@@ -419,13 +421,15 @@ class JobCreate(BaseModel):
     engine: str = "auto"
     pages: list[int] | None = None
     replace: bool = True
+    skip_ocr: bool = False  # only the pages with a text layer; the others are skipped with a warning
 
 
 @app.post("/api/documents/{doc_id}/jobs")
 def start_job(doc_id: str, body: JobCreate):
     d = _doc(doc_id)
     try:
-        return jobs.create_job(d, body.engine, body.pages, body.replace, by=auth.current_user_id())
+        return jobs.create_job(d, body.engine, body.pages, body.replace, by=auth.current_user_id(),
+                               skip_ocr=body.skip_ocr)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 

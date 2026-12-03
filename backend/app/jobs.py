@@ -9,10 +9,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import db
-from .config import JOB_WORKERS, JOBS_PER_USER
+from .config import JOB_WORKERS, JOBS_PER_USER, OCR_FAIL_RATIO
 from .documents import open_pdf, pdf_path
-from .extract import ENGINES, Table, extract_page
+from .extract import ENGINES, OCR_MODE, Table, extract_page
 from .extract.quality import COL_NO, is_value
+from .extract.words import page_words, text_layer_usable
 from .pagerotate import effective_rotations
 
 _pool = ThreadPoolExecutor(max_workers=JOB_WORKERS, thread_name_prefix="extract")
@@ -85,9 +86,10 @@ def save_tables(con, doc_id: str, page: int, tables: list[Table], *, job_id: str
 
 
 def create_job(doc: dict, engine: str, pages: list[int] | None, replace: bool = True,
-               by: str | None = None, limit: bool = True) -> dict:
+               by: str | None = None, limit: bool = True, skip_ocr: bool = False) -> dict:
     """Queue an extraction job. Raises JobConflict when one is already active on the document (two jobs on one
-    document would overwrite each other's tables), or when `by` already has JOBS_PER_USER jobs waiting / running."""
+    document would overwrite each other's tables), or when `by` already has JOBS_PER_USER jobs waiting / running.
+    skip_ocr: only search the pages that have a text layer; the others are skipped (with a warning), not OCR'd."""
     if engine not in ENGINES or not ENGINES[engine].available:
         raise ValueError(f"Engine not available: {engine}")
     if pages:
@@ -106,14 +108,16 @@ def create_job(doc: dict, engine: str, pages: list[int] | None, replace: bool = 
                               "Wait until one finishes.")
         try:
             con.execute(
-                "INSERT INTO jobs (id,document_id,engine,pages,status,total,created_at,created_by) "
-                "VALUES (?,?,?,?,?,?,?,?)",
-                (job_id, doc["id"], engine, db.dumps(pages) if pages else None, "queued", total, time.time(), by),
+                "INSERT INTO jobs (id,document_id,engine,pages,status,total,created_at,created_by,skip_ocr) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (job_id, doc["id"], engine, db.dumps(pages) if pages else None, "queued", total, time.time(), by,
+                 int(skip_ocr)),
             )
         except sqlite3.IntegrityError as e:  # jobs_one_active: another request was faster
             raise JobConflict("Tables are already being found in this document.", active_job(con, doc["id"])) from e
         job = db.row(con.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
-    _pool.submit(_run, job_id, doc["id"], engine, pages or list(range(1, doc["page_count"] + 1)), replace, by)
+    _pool.submit(_run, job_id, doc["id"], engine, pages or list(range(1, doc["page_count"] + 1)), replace, by,
+                 skip_ocr)
     return job  # type: ignore[return-value]
 
 
@@ -122,7 +126,33 @@ def cancel(job_id: str) -> None:
         _cancel.add(job_id)
 
 
-def _run(job_id: str, doc_id: str, engine: str, pages: list[int], replace: bool, by: str | None = None) -> None:
+def _no_text_pages(pdf, pages: list[int]) -> list[int]:
+    """The pages without a usable text layer (scans, text converted to outlines): they need OCR."""
+    bad = []
+    for p in pages:
+        try:
+            page = pdf[p - 1]
+            if not text_layer_usable(page, page_words(page)):
+                bad.append(p)
+        except Exception:  # noqa: BLE001  an unreadable page is the extraction's problem, not a reason to skip it
+            continue
+    return bad
+
+
+def _page_list(pages: list[int]) -> str:
+    return "p" + ", ".join(map(str, pages[:8])) + (" ..." if len(pages) > 8 else "")
+
+
+def _needs_ocr(bad: list[int], pages: list[int]) -> str | None:
+    """OCR=fail: an error message when more than OCR_FAIL_RATIO of the pages have no usable text layer,
+    checked before any table is saved. A cover or a photo page is fine."""
+    if len(bad) <= OCR_FAIL_RATIO * len(pages):
+        return None
+    return f"Needs OCR: {len(bad)} of {len(pages)} pages have no text layer ({_page_list(bad)})"
+
+
+def _run(job_id: str, doc_id: str, engine: str, pages: list[int], replace: bool, by: str | None = None,
+         skip_ocr: bool = False) -> None:
     with db.db() as con:
         con.execute("UPDATE jobs SET status='running', started_at=? WHERE id=?", (time.time(), job_id))
         try:
@@ -130,6 +160,20 @@ def _run(job_id: str, doc_id: str, engine: str, pages: list[int], replace: bool,
             rotations = effective_rotations(db.row(con.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()))
             found = 0
             errors: list[str] = []
+            warning = None
+            if skip_ocr or OCR_MODE == "fail":
+                bad = _no_text_pages(pdf, pages)
+                if skip_ocr:
+                    if bad:
+                        warning = (f"Warning: {len(bad)} of {len(pages)} pages were skipped, they need OCR "
+                                   f"({_page_list(bad)}). Tables on them were not found.")
+                        skipped = set(bad)
+                        pages = [p for p in pages if p not in skipped]
+                        con.execute("UPDATE jobs SET total=? WHERE id=?", (len(pages), job_id))
+                elif (msg := _needs_ocr(bad, pages)):
+                    con.execute("UPDATE jobs SET status='error', error=?, finished_at=? WHERE id=?",
+                                (msg, time.time(), job_id))
+                    return
             for n, page in enumerate(pages, 1):
                 with _lock:
                     if job_id in _cancel:
@@ -146,7 +190,7 @@ def _run(job_id: str, doc_id: str, engine: str, pages: list[int], replace: bool,
                     con.execute("UPDATE jobs SET done=?, found=? WHERE id=?", (n, found, job_id))
             con.execute(
                 "UPDATE jobs SET status='done', finished_at=?, error=? WHERE id=?",
-                (time.time(), "; ".join(errors[:5]) or None, job_id),
+                (time.time(), "; ".join(([warning] if warning else []) + errors[:5]) or None, job_id),
             )
             con.execute("UPDATE documents SET updated_at=? WHERE id=?", (time.time(), doc_id))
         except Exception as e:
@@ -159,3 +203,16 @@ def _run(job_id: str, doc_id: str, engine: str, pages: list[int], replace: bool,
         finally:
             with _lock:  # a cancel that arrived after the last page
                 _cancel.discard(job_id)
+            _finish_import(con, job_id)
+
+
+def _finish_import(con, job_id: str) -> None:
+    """An import re-linked to this job (retried from the queue, e.g. "Scan Text Pages Only") is not watched by the
+    import worker: give it the job's outcome."""
+    j = db.row(con.execute("SELECT status, error FROM jobs WHERE id=?", (job_id,)).fetchone())
+    if not j or j["status"] in ("queued", "running"):
+        return
+    st = j["status"] if j["status"] in ("done", "cancelled") else "error"
+    err = f"Finding tables failed: {j['error']}" if st == "error" else None
+    con.execute("UPDATE imports SET status=?, error=?, finished_at=? WHERE job_id=? AND status='extracting'",
+                (st, err, time.time(), job_id))

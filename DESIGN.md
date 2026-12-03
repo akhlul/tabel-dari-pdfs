@@ -84,10 +84,30 @@ Utilities defined in `global.css`:
 | `.meta-label` | small uppercase labels in the details pane (STATUS, TITLE, NOTES) |
 | `tagInput()` (`lib/tags.ts`) | tags as chips: Enter or comma adds, Backspace removes the last, suggestions from tags in use |
 
+- **Library rows**: counts use Indonesian grouping (`fmtNum`, `plural` in `lib/ui.ts`: 64.747). A BPS row shows
+  *Released* (BPS release date, `meta.date`) and *Added* (import date). A failed search is a red chip
+  *finding tables failed · Retry* (the reason is in its tooltip); a failed row hides the "0 tables" chip. A year more
+  than one year in the future is flagged (*Year 2035 · Check*, and "(check)" in the year filter). `displayTitle()`
+  (`lib/title.ts`) repairs glued words in titles for display only; the stored title is never changed.
+  Row actions that are not needed all the time stay hidden until hover or focus but keep their space (no layout jump):
+  the quick icon buttons (Open, Download PDF, Move), the selection checkbox on the thumbnail and *+ Tag* on a row that
+  already has tags. Search words are highlighted with `<mark>` (the `brand-200` selection tint). Search and sort live in
+  the URL (`?q=`, `?sort=`); any sort other than Category is one flat list.
+  Views (`?view=` icon | thumbnail | compact | detail, also in `localStorage` `lib-view`) share one `data-doc` article
+  with the same actions (`item()` picks `tile`, `card`, `compactRow` or `row`); grid views use fixed-width tracks, square
+  cards, `border-brand-500` + `bg-brand-50` when selected. Rows are drawn a page at a time (`PAGE`, `drawMore`) with a
+  sentinel below the list; selecting only toggles checkboxes (`syncPicks`), never redraws, so focus and scroll stay.
+  Sidebar width (`lib-side`), folded facet groups (`lib-facets-folded`) and the dismissed drag hint (`lib-hint`) live in
+  `localStorage`. Group headings (`HEAD`) are sticky below the toolbar via `--bar-h`; a single group renders only an
+  sr-only heading. Each `data-doc` article is a roving-tabindex item (`rove()`); its keys act only when the article
+  itself has focus, so buttons and checkboxes inside keep their own keys. The `?` dialog (`#keysdlg`) lists them.
+
 - Buttons use the default cursor; only real links (`a[href]`) get the pointer.
 - **Icon-only buttons** need a `title`. `initTooltips()` turns it into a tooltip (hover, keyboard focus, long-press)
-  and an `aria-label` (or `aria-description` when the button has visible text). End the title with the shortcut in
-  parentheses, e.g. `title="Zoom in (+)"`; it is shown as a key cap and left out of the accessible name.
+  and an `aria-label` (or `aria-description` when the button has visible text). For a workspace shortcut do not type
+  the key: write `title="Zoom in" data-cmd="pdf.zoomIn"` and the key cap (and `aria-keyshortcuts`) comes from the
+  registry in `lib/keys.ts`. A key typed at the end of a title in parentheses, e.g. `title="Zoom in (+)"`, is still
+  shown as a key cap and left out of the accessible name. Menu items do the same with `cmd: 'table.delete'`.
 - **Toolbars** show the few most-used actions; the rest go into a **More** menu. The editor groups its actions into
   Cells / Rows / Columns / Table menus. Toolbars wrap on narrow windows instead of clipping.
 - **Dialogs** are a last resort. Prefer inline panes (the Tables page uses a preview pane, not a modal). Modals
@@ -130,16 +150,33 @@ Use `toast(msg, kind, { action })` from `ui.ts`.
 
 | Where | Keys |
 |---|---|
-| Anywhere in the workspace | Alt+1 / 2 / 3 / 4 → PDF / list / details / cells · Ctrl+PgUp / PgDn → previous / next tab · `F` single pane (focus mode) |
+| Anywhere in the workspace | Alt+1 / 2 / 3 / 4 → PDF / list / details / cells · Ctrl+PgUp / PgDn (or Alt+[ / ]) → previous / next tab |
+| Workspace, outside fields and dialogs | `F` single pane · `R` draw area · `T` select text · Esc stops both · `+` / `-` zoom · `V` valid · `X` not a table · `J` / `K` next / previous table · Del deletes the open table, Shift+Del restores it |
+| Cells (grid) | ↑ ↓ ← → move to the next cell when the caret is at the end of the text (Ctrl+↑↓ always) · Shift+arrows select a range · Alt+R row · Alt+C column · Enter / Shift+Enter below / above (Enter on the last row adds one) · Esc clears the selection, a second Esc leaves the cells · Menu or Shift+F10 opens the cell menu · Ctrl+Z undo · Ctrl+Y or Ctrl+Shift+Z redo · Ctrl+M merge · Ctrl+Shift+M unmerge · Del / Backspace clear the selected cells · Ctrl+C / Ctrl+V. On a Mac: Cmd instead of Ctrl, merge is Option+Cmd+M, unmerge Option+Shift+Cmd+M (Cmd+M minimizes the window) |
 | Tables page list | ↑ ↓ move and preview · Shift+↑↓ extend · Space toggle · Shift+click range · Ctrl+click add / remove · Menu key actions · Esc closes the preview |
 | Trees (Library, Tables) | ↑ ↓ · → ← expand / collapse · Enter select · Menu key or Shift+F10: folding and other actions |
-| Workspace table list (listbox) | ↑ ↓ Home End PgUp PgDn · Shift+↑↓ extend · Space toggle · Ctrl+A all · Enter open in editor · → ← expand / collapse parts · Delete · `v` valid · `x` not a table |
+| Workspace table list (listbox) | ↑ ↓ Home End PgUp PgDn · Shift+↑↓ extend · Space toggle · Ctrl+A all · Enter open in editor · → ← expand / collapse parts · Del deletes the picked tables, Shift+Del restores them · `V` valid · `X` not a table |
 | Menus | ↑ ↓ Home End, Enter, Esc (focus returns to the opener) · Menu or Shift+F10 opens the context menu |
 | PDF table area (focused) | arrows move · Shift+arrows resize · steps of 2 pt, Alt for 0.5 pt · re-extract runs 700 ms after the last key |
 | Pane dividers | arrows resize · double-click resets |
 | Viewer | `+` / `-` zoom |
 
-Single-letter shortcuts (`v`, `x`, `+`, `-`) are ignored while typing in a field.
+`?` opens a Keyboard Shortcuts dialog built from the registry (editing commands are left out for visitors). While the
+tables or the PDF load, the list shows skeleton rows; a failed load says why, with Retry (`listError`), and a failed PDF
+load is a toast with Retry.
+
+Single-letter shortcuts (`v`, `x`, `+`, `-`) are ignored while typing in a field and while a dialog is open. Keys must
+match their modifiers exactly (Ctrl+R reloads the page, it does not draw). All workspace keys are declared once in
+`lib/keys.ts` (`COMMANDS`, with `Mod` = Ctrl, or Cmd on a Mac); handlers use `matchCmd`, and menus and tooltips show
+`keyLabel(id)`, so a key is never written in two places. `tests/keys.test.ts` fails when two commands in the same
+scope share a key.
+Users can change every key in Settings → Keyboard Shortcuts (`setOverrides`, `specOf` records a key press,
+`conflict` and `isReserved` refuse a key already used or kept by the browser; Esc cannot be assigned, it cancels the
+recording). The changes are stored in `localStorage` `tdp-keys` or, when the user picks *My Account*, in the `user_prefs`
+table (group `keys`, `GET /api/me/prefs`, `PUT /api/me/prefs/{group}` with `If-Match`; `lib/keyprefs.ts` does the
+comparison). The browser copy loads first; a difference that cannot be resolved without losing a change opens the
+*Your Shortcuts Differ* dialog, and the answer can be remembered. Pane sizes stay in the browser. Do not add a second
+place that writes a key: add a command to `COMMANDS` and use `matchCmd` / `keyLabel` / `data-cmd` / `cmd`.
 
 Rules: every action reachable by mouse is reachable by keyboard; focus is restored after menus close, after redraws,
 and after Undo; the focused row in a listbox has a visible outline separate from its selection fill.

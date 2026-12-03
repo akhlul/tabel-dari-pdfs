@@ -1,6 +1,7 @@
 import type { DecimalSep, Merge, Table, Version } from './api';
 import { icon } from './icons';
 import { contextMenu, esc, toast, type MenuItem } from './ui';
+import { keyLabel, matchCmd } from './keys';
 
 // thousands may also be grouped by a space: 5 474 · 130 032 (older BPS publications)
 const NUM = /^[(\[]?[-+−–]?\d+(?:[.,]\d+|[ \u00a0\u202f]\d{3}(?!\d))*%?[)\]]?\*{0,3}$|^[-–—]$/;
@@ -475,7 +476,7 @@ export class TableEditor {
     });
   }
 
-  private menu(e: MouseEvent) {
+  private menu(e: MouseEvent | HTMLElement) {
     const s = this.sel();
     const rows = s.r1 - s.r0 + 1, cols = s.c1 - s.c0 + 1;
     const multi = rows > 1 || cols > 1;
@@ -484,14 +485,14 @@ export class TableEditor {
     const ro = this.readonly;
     const items: MenuItem[] = [
       { heading: `${ref} · ${rows} row${rows > 1 ? 's' : ''} × ${cols} col${cols > 1 ? 's' : ''}` },
-      { label: 'Copy', icon: 'copy', hint: 'Ctrl+C', action: () => navigator.clipboard.writeText(this.selectionTSV()).then(() => toast(`Copied ${rows * cols} cell${rows * cols > 1 ? 's' : ''}`, 'ok')) },
-      { label: 'Paste', icon: 'download', disabled: ro, action: async () => {
-        try { this.pasteAt(await navigator.clipboard.readText()); } catch { toast('The browser blocked the clipboard. Click a cell and press Ctrl+V instead.', 'error'); }
+      { label: 'Copy', icon: 'copy', cmd: 'cells.copy', action: () => navigator.clipboard.writeText(this.selectionTSV()).then(() => toast(`Copied ${rows * cols} cell${rows * cols > 1 ? 's' : ''}`, 'ok')) },
+      { label: 'Paste', icon: 'download', cmd: 'cells.paste', disabled: ro, action: async () => {
+        try { this.pasteAt(await navigator.clipboard.readText()); } catch { toast('The browser blocked the clipboard. Click a cell and press ' + keyLabel('cells.paste') + ' instead.', 'error'); }
       } },
-      { label: 'Clear Contents', icon: 'x', hint: 'Del', disabled: ro, action: () => this.clearCells() },
+      { label: 'Clear Contents', icon: 'x', cmd: 'cells.clear', disabled: ro, action: () => this.clearCells() },
       'sep',
-      { label: 'Merge Cells', icon: 'mergeCells', hint: 'Ctrl+M', disabled: ro || !multi, action: () => this.mergeCells() },
-      { label: 'Unmerge Cells', icon: 'splitCells', disabled: ro || !inMerge, action: () => this.unmergeCells() },
+      { label: 'Merge Cells', icon: 'mergeCells', cmd: 'cells.merge', disabled: ro || !multi, action: () => this.mergeCells() },
+      { label: 'Unmerge Cells', icon: 'splitCells', cmd: 'cells.unmerge', disabled: ro || !inMerge, action: () => this.unmergeCells() },
       'sep',
       { label: 'Insert Row Above', icon: 'rowAbove', disabled: ro, action: () => this.insertRow(false) },
       { label: 'Insert Row Below', icon: 'rowBelow', disabled: ro, action: () => this.insertRow(true) },
@@ -505,8 +506,9 @@ export class TableEditor {
       'sep',
       ...(this.onShowPage ? [{ label: `Show Page ${this.pageOfRow(s.r0)} in PDF`, icon: 'target', action: () => this.onShowPage!(this.pageOfRow(s.r0)) } as MenuItem] : []),
       { label: `Use Rows 1–${s.r1 + 1} as Header`, icon: 'layers', disabled: ro, action: () => this.headerThrough() },
-      { label: 'Undo', icon: 'undo', hint: 'Ctrl+Z', disabled: ro || !this.undoStack.length, action: () => this.undo() },
-      { label: 'Redo', icon: 'redo', hint: 'Ctrl+Y', disabled: ro || !this.redoStack.length, action: () => this.redo() },
+      'sep',
+      { label: 'Undo', icon: 'undo', cmd: 'edit.undo', disabled: ro || !this.undoStack.length, action: () => this.undo() },
+      { label: 'Redo', icon: 'redo', cmd: 'edit.redo', disabled: ro || !this.redoStack.length, action: () => this.redo() },
     ];
     contextMenu(e, items);
   }
@@ -521,11 +523,11 @@ export class TableEditor {
     this.root.innerHTML = `
       <div class="flex flex-col h-full min-h-0">
         <div role="toolbar" aria-label="Cells, rows and columns" class="flex flex-wrap items-center gap-md px-2 min-h-9 py-0.5 border-b border-ink-200 bg-ink-50 ${ro ? 'hidden' : ''}">
-          ${this.tool('undo', 'undo', 'Undo (Ctrl+Z)')}${this.tool('redo', 'redo', 'Redo (Ctrl+Y)')}
+          ${this.tool('undo', 'undo', 'Undo', 'edit.undo')}${this.tool('redo', 'redo', 'Redo', 'edit.redo')}
           <span class="w-px h-5 bg-ink-200" role="separator"></span>
-          ${this.group('Cells', 'mergeCells', [['merge', 'mergeCells', 'Merge Cells', 'Ctrl+M'], ['unmerge', 'splitCells', 'Unmerge Cells', ''], ['clear', 'x', 'Clear Contents', 'Del']])}
-          ${this.group('Rows', 'rowBelow', [['row-above', 'rowAbove', 'Insert Row Above', ''], ['row-below', 'rowBelow', 'Insert Row Below', ''], ['row-del', 'rowDel', 'Delete Rows', ''], ['merge-up', 'merge', 'Join Row into Row Above', '']])}
-          ${this.group('Columns', 'colRight', [['col-left', 'colLeft', 'Insert Column Left', ''], ['col-right', 'colRight', 'Insert Column Right', ''], ['col-del', 'colDel', 'Delete Columns', ''], ['merge-left', 'merge', 'Join Column into Left Column', '']])}
+          ${this.group('Cells', 'mergeCells', [['merge', 'mergeCells', 'Merge Cells', 'cells.merge'], ['unmerge', 'splitCells', 'Unmerge Cells', 'cells.unmerge'], ['clear', 'x', 'Clear Contents', 'cells.clear']])}
+          ${this.group('Rows', 'rowBelow', [['row-above', 'rowAbove', 'Insert Row Above', ''], ['row-below', 'rowBelow', 'Insert Row Below', ''], ['row-del', 'rowDel', 'Delete Selected Rows', ''], ['merge-up', 'merge', 'Join Row into Row Above', '']])}
+          ${this.group('Columns', 'colRight', [['col-left', 'colLeft', 'Insert Column Left', ''], ['col-right', 'colRight', 'Insert Column Right', ''], ['col-del', 'colDel', 'Delete Selected Columns', ''], ['merge-left', 'merge', 'Join Column into Left Column', '']])}
           ${this.group('Table', 'table', [['clean', 'wand', 'Remove Empty Rows and Columns', ''], ['transpose', 'layers', 'Transpose', '']])}
           <span class="w-px h-5 bg-ink-200" role="separator"></span>
           <span class="flex items-center gap-md text-[12px] text-ink-600 whitespace-nowrap" title="How many rows at the top form the header">
@@ -551,9 +553,9 @@ export class TableEditor {
         <div class="flex items-center h-7 border-t border-ink-200 bg-ink-50/70">
           <div data-status class="flex flex-1 min-w-0 items-center gap-3 px-3 text-[11px] text-ink-500 whitespace-nowrap overflow-hidden"></div>
           <div role="group" aria-label="Cell size" class="flex items-center h-full border-l border-ink-200 text-[11px] text-ink-600">
-            <button data-cell-zoom="out" class="w-7 h-full hover:bg-ink-100" title="Smaller cells (Ctrl+wheel over the cells)" aria-label="Smaller cells">−</button>
+            <button data-cell-zoom="out" class="w-7 h-full hover:bg-ink-100" title="Smaller cells. Ctrl+wheel over the cells does the same" aria-label="Smaller cells">−</button>
             <button data-cell-zoom="reset" class="w-11 h-full hover:bg-ink-100 tabular-nums" title="Back to 100%"></button>
-            <button data-cell-zoom="in" class="w-7 h-full hover:bg-ink-100" title="Larger cells (Ctrl+wheel over the cells)" aria-label="Larger cells">+</button>
+            <button data-cell-zoom="in" class="w-7 h-full hover:bg-ink-100" title="Larger cells. Ctrl+wheel over the cells does the same" aria-label="Larger cells">+</button>
           </div>
         </div>
       </div>`;
@@ -596,11 +598,11 @@ export class TableEditor {
     if (label) label.textContent = `${Math.round(next * 100)}%`;
   }
 
-  private group(name: string, ic: string, items: [string, string, string, string][]) {
+  private group(name: string, ic: string, items: [string, string, string, string][] /* op, icon, label, command id (its key is shown) */) {
     return `<div class="relative" data-menu>
       <button class="btn-ghost btn-sm" data-menu-toggle>${icon(ic, 'size-4')}${name}${icon('chevron', 'size-3')}</button>
       <div class="menu hidden left-0 w-64">${items.map(([op, i, label, kbd]) =>
-        `<button data-op="${op}" class="menu-item">${icon(i, 'size-4 text-ink-500')}<span class="flex-1">${label}</span>${kbd ? `<span class="text-[11px] text-ink-500">${kbd}</span>` : ''}</button>`).join('')}</div></div>`;
+        `<button data-op="${op}" class="menu-item">${icon(i, 'size-4 text-ink-500')}<span class="flex-1">${label}</span>${kbd ? `<kbd class="kbd">${esc(keyLabel(kbd))}</kbd>` : ''}</button>`).join('')}</div></div>`;
   }
 
   /** separator the export will use (the table's own choice, or the detected one) */
@@ -633,8 +635,8 @@ export class TableEditor {
   }
 
 
-  private tool(ic: string, op: string, title: string) {
-    return `<button data-op="${op}" class="btn-ghost btn-sm btn-icon" title="${esc(title)}">${icon(ic, 'size-4')}</button>`;
+  private tool(ic: string, op: string, title: string, cmd?: string) {
+    return `<button data-op="${op}" class="btn-ghost btn-sm btn-icon"${cmd ? ` data-cmd="${cmd}"` : ''} title="${esc(title)}">${icon(ic, 'size-4')}</button>`;
   }
 
   private renderGrid() {
@@ -692,7 +694,7 @@ export class TableEditor {
       <span class="font-medium text-ink-700">${ref}</span>
       ${this.parts.length ? `<span class="chip border-brand-200 text-brand-700 bg-brand-50">from page ${this.pageOfCell(sel.r0, sel.c0)}</span>` : ''}
       <span>${this.undoStack.length ? `${this.undoStack.length} undo step${this.undoStack.length > 1 ? 's' : ''}` : ''}</span>
-      <span class="ml-auto hidden 2xl:inline">Drag or Shift+click to select · right-click for more</span>`;
+      <span class="ml-auto hidden 2xl:inline">Drag, Shift+click or Shift+arrows to select · right-click or ${keyLabel('cells.menu')} for more</span>`;
   }
 
   focusCell(r: number, c: number) {
@@ -817,23 +819,63 @@ export class TableEditor {
       if (!cell) return;
       const { r, c, el } = cell;
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); this.focusCell(this.cur.r, this.cur.c); return; }
-      if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.redo(); this.focusCell(this.cur.r, this.cur.c); return; }
-      if (mod && e.key.toLowerCase() === 'm') { e.preventDefault(); this.mergeCells(); this.focusCell(this.cur.r, this.cur.c); return; }
-      if (e.key === 'Enter' && !e.altKey) {
+      // keys come from lib/keys.ts; Delete and Copy only act on a selected range (inside one cell they edit its text)
+      const cmd = matchCmd(e, ['grid'])?.id;
+      const back = () => this.focusCell(this.cur.r, this.cur.c);
+      if (cmd === 'edit.undo') { e.preventDefault(); this.undo(); back(); return; }
+      if (cmd === 'edit.redo') { e.preventDefault(); this.redo(); back(); return; }
+      if (cmd === 'cells.merge') { e.preventDefault(); this.mergeCells(); back(); return; }
+      if (cmd === 'cells.unmerge') { e.preventDefault(); this.unmergeCells(); back(); return; }
+      if (cmd === 'cell.enter' || cmd === 'cell.enterUp') {
         e.preventDefault();
         this.commitCell();
         const span = this.merges.find((m) => m[0] === r && m[1] === c);
-        const nr = e.shiftKey ? r - 1 : r + (span ? span[2] : 1);
+        const nr = cmd === 'cell.enterUp' ? r - 1 : r + (span ? span[2] : 1);
         if (nr >= this.rows.length) { this.cur = { r, c }; this.range = null; this.insertRow(true); this.focusCell(r + 1, c); }
-        else if (nr >= 0) this.focusCell(nr, c);
+        else if (nr >= 0) { this.clearRange(); this.focusCell(nr, c); }
         return;
       }
-      if (e.key === 'ArrowDown' && (mod || this.atEdge(el, 'end'))) { e.preventDefault(); this.focusCell(Math.min(r + 1, this.rows.length - 1), c); }
-      if (e.key === 'ArrowUp' && (mod || this.atEdge(el, 'start'))) { e.preventDefault(); this.focusCell(Math.max(r - 1, 0), c); }
-      if (e.key === 'Escape') { this.range = null; this.paintSelection(); el.blur(); }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && this.range) { e.preventDefault(); this.clearCells(); }
-      if (mod && e.key.toLowerCase() === 'c' && this.range) { e.preventDefault(); navigator.clipboard.writeText(this.selectionTSV()); }
+      // moving between cells: arrows at the end of the text, always with Ctrl/Cmd (up, down)
+      const dir = ({ 'cell.up': [-1, 0], 'cell.down': [1, 0], 'cell.left': [0, -1], 'cell.right': [0, 1] } as Record<string, [number, number]>)[cmd ?? ''];
+      if (dir) {
+        const edge = dir[0] !== 0 ? (mod || this.atEdge(el, dir[0] > 0 ? 'end' : 'start')) : this.caretAt(el, dir[1] > 0 ? 'end' : 'start');
+        if (!edge) return;
+        e.preventDefault();
+        this.clearRange();
+        this.step({ r: this.cur.r, c: this.cur.c }, dir[0], dir[1], false);
+        return;
+      }
+      // Shift+arrow grows the selection from the anchor; inside the text it still selects text
+      const ext = ({ 'cells.extendUp': [-1, 0], 'cells.extendDown': [1, 0], 'cells.extendLeft': [0, -1], 'cells.extendRight': [0, 1] } as Record<string, [number, number]>)[cmd ?? ''];
+      if (ext) {
+        const edge = this.range || (ext[0] !== 0 ? this.atEdge(el, ext[0] > 0 ? 'end' : 'start') : this.caretAt(el, ext[1] > 0 ? 'end' : 'start'));
+        if (!edge) return;
+        e.preventDefault();
+        if (!this.range) this.anchor = { r, c };
+        const head = this.range ? { r: this.range.r1, c: this.range.c1 } : { r, c };
+        this.step(head, ext[0], ext[1], true);
+        return;
+      }
+      if (cmd === 'cells.selectRow' || cmd === 'cells.selectColumn') {
+        e.preventDefault();
+        const row = cmd === 'cells.selectRow';
+        this.anchor = row ? { r: this.cur.r, c: 0 } : { r: 0, c: this.cur.c };
+        this.range = row ? { r0: this.cur.r, c0: 0, r1: this.cur.r, c1: this.width() - 1 } : { r0: 0, c0: this.cur.c, r1: this.rows.length - 1, c1: this.cur.c };
+        this.paintSelection();
+        return;
+      }
+      if (cmd === 'cells.menu') {
+        e.preventDefault();
+        this.menu(el);
+        return;
+      }
+      if (cmd === 'cells.deselect') {
+        if (this.range) { this.clearRange(); this.focusCell(this.cur.r, this.cur.c); } // first Esc: the selection, second: leave the cells
+        else el.blur();
+        return;
+      }
+      if (cmd === 'cells.clear' && this.range) { e.preventDefault(); this.clearCells(); }
+      if (cmd === 'cells.copy' && this.range) { e.preventDefault(); navigator.clipboard.writeText(this.selectionTSV()); }
     });
     g.addEventListener('paste', (e) => {
       const cell = this.cellOf(e.target);
@@ -853,6 +895,39 @@ export class TableEditor {
       });
       this.focusCell(cell.r, cell.c);
     });
+  }
+
+  private clearRange() {
+    if (!this.range) return;
+    this.range = null;
+    this.paintSelection();
+  }
+
+  /** move (or, with `extend`, grow the selection) one cell from `from`; a merged cell counts as one step */
+  private step(from: Cell, dr: number, dc: number, extend: boolean) {
+    const m = this.merges.find(([mr, mc, rs, cs]) => from.r >= mr && from.r < mr + rs && from.c >= mc && from.c < mc + cs);
+    let r = from.r, c = from.c;
+    if (dr > 0) r = m ? m[0] + m[2] : r + 1; else if (dr < 0) r = (m ? m[0] : r) - 1;
+    if (dc > 0) c = m ? m[1] + m[3] : c + 1; else if (dc < 0) c = (m ? m[1] : c) - 1;
+    r = Math.max(0, Math.min(r, this.rows.length - 1));
+    c = Math.max(0, Math.min(c, this.width() - 1));
+    if (extend) this.setRange(this.anchor, { r, c });
+    this.focusCell(r, c);
+    if (!extend) this.anchor = { ...this.cur };
+  }
+
+  /** the caret sits at the very start or end of the cell's text (nothing selected) */
+  private caretAt(el: HTMLElement, where: 'start' | 'end') {
+    const s = getSelection();
+    if (!s || !s.rangeCount) return true;
+    const r = s.getRangeAt(0);
+    if (!r.collapsed) return false;
+    if (!el.contains(r.startContainer)) return true;
+    const probe = document.createRange();
+    probe.selectNodeContents(el);
+    if (where === 'start') probe.setEnd(r.startContainer, r.startOffset);
+    else probe.setStart(r.endContainer, r.endOffset);
+    return probe.toString() === '';
   }
 
   /** single-line cells: arrows move between cells; multi-line cells only at their first/last line */

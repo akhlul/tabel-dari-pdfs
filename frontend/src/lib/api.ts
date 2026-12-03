@@ -23,6 +23,8 @@ export interface Doc {
   table_count?: number;
   valid_count?: number;
   last_job_status?: string | null;
+  /** why the latest job failed (set when last_job_status is 'error') */
+  last_job_error?: string | null;
   jobs?: Job[];
   /** publication year (uploads: set by the uploader; others: guessed from the title / BPS release date) */
   year: number | null;
@@ -156,6 +158,7 @@ export interface QueueItem {
   pages_done: number | null; pages_total: number | null; found: number | null; error: string | null;
   created_by: string | null; created_by_name: string | null; created_at: number; started_at: number | null;
   finished_at: number | null; job_id: string | null; source_key?: string; pages?: number[] | null;
+  warning?: string | null; // a finished search's notes, e.g. pages skipped because they need OCR
 }
 export interface QueueList {
   items: QueueItem[]; paused: boolean; users: { id: string; name: string }[];
@@ -175,8 +178,8 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public data: any = null) { super(message); }
 }
 
-async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const init: RequestInit = { method, headers: {} };
+async function req<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+  const init: RequestInit = { method, headers: { ...headers } };
   if (body instanceof FormData) init.body = body;
   else if (body !== undefined) {
     init.body = JSON.stringify(body);
@@ -210,7 +213,15 @@ const q = (params: Record<string, unknown>) => {
   return s.toString();
 };
 
+export interface Pref { value: Record<string, any>; version: number; updated_at: number }
+
 export const api = {
+  /** your preferences kept in your account, by group (editors and admins) */
+  prefs: () => req<{ groups: Record<string, Pref> }>('GET', '/api/me/prefs'),
+  /** `seen` = the version you last saw (0: none); a 409 carries the current copy in `data.current` */
+  putPref: (group: string, value: Record<string, any>, seen: number) =>
+    req<Pref>('PUT', `/api/me/prefs/${group}`, { value }, { 'If-Match': String(seen) }),
+  deletePref: (group: string) => req<{ ok: true }>('DELETE', `/api/me/prefs/${group}`),
   health: () => req<{ ok: boolean; bps_key: boolean; engines: string[] }>('GET', '/api/health'),
   engines: () => req<Engine[]>('GET', '/api/engines'),
 
@@ -262,8 +273,8 @@ export const api = {
   downloadMissingPdfs: (ids?: string[]) =>
     req<{ queued: number; not_downloadable: { id: string; title: string }[] }>('POST', '/api/documents/download-missing-pdfs', { ids: ids ?? null }),
 
-  startJob: (id: string, engine: string, pages: number[] | null, replace = true) =>
-    req<Job>('POST', `/api/documents/${id}/jobs`, { engine, pages, replace }),
+  startJob: (id: string, engine: string, pages: number[] | null, replace = true, skipOcr = false) =>
+    req<Job>('POST', `/api/documents/${id}/jobs`, { engine, pages, replace, skip_ocr: skipOcr }),
   job: (id: string) => req<Job>('GET', `/api/jobs/${id}`),
   cancelJob: (id: string) => req<{ ok: true }>('POST', `/api/jobs/${id}/cancel`),
   extractRegion: (id: string, page: number, bbox: BBox | null, engine = 'auto') =>
@@ -327,7 +338,8 @@ export const api = {
   retryImport: (id: string) => req<Import>('POST', `/api/queue/imports/${id}/retry`),
   moveImport: (id: string, to: 'up' | 'top') => req<{ ok: true }>('POST', `/api/queue/imports/${id}/move`, { to }),
   removeImport: (id: string) => req<{ ok: true }>('DELETE', `/api/queue/imports/${id}`),
-  retryJob: (id: string) => req<Job>('POST', `/api/queue/jobs/${id}/retry`),
+  retryJob: (id: string, skipOcr?: boolean) =>
+    req<Job>('POST', `/api/queue/jobs/${id}/retry${skipOcr === undefined ? '' : `?skip_ocr=${skipOcr}`}`),
   dismissJob: (id: string) => req<{ ok: true }>('DELETE', `/api/queue/jobs/${id}`),
   pauseQueue: (paused: boolean) => req<{ paused: boolean }>('POST', '/api/queue/pause', { paused }),
   clearQueue: () => req<{ ok: true; removed: number }>('POST', '/api/queue/clear'),

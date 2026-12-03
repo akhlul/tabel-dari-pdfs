@@ -15,7 +15,7 @@ Read [`../README.md`](../README.md) (what the app does, API) and [`../DESIGN.md`
 | `backend/app/auth.py` | login, roles, CSRF; every `/api` route needs an editor unless listed in `PUBLIC_GET` / `PUBLIC_POST` |
 | `frontend/src/layouts/Layout.astro` | top bar (text only, Queue badge), login state, tooltips |
 | `frontend/src/pages/` | `index` Library · `tables` · `import-from-bps` BPS catalog (`search` only redirects) · `queue` · `doc` workspace · `settings` · `users` |
-| `frontend/src/lib/` | `api.ts` (types + calls) · `ui.ts` (toast, menus, context menu, tooltips) · `layout.ts` (workspace panes A/B/M/G and presets) · `editor.ts` (cell grid) · `viewer.ts` (pdf.js) · `split.ts` (resizable panes) · `tags.ts` (tag input) · `settings.ts` (browser-only settings, theme) |
+| `frontend/src/lib/` | `api.ts` (types + calls) · `ui.ts` (toast, menus, context menu, tooltips) · `layout.ts` (workspace panes A/B/M/G and presets) · `editor.ts` (cell grid) · `viewer.ts` (pdf.js) · `split.ts` (resizable panes) · `tags.ts` (tag input) · `settings.ts` (browser-only settings, theme) · `keys.ts` (every keyboard shortcut; handlers, menus and tooltips read it) · `keyprefs.ts` (saving shortcuts in the browser or the account, `user_prefs`) |
 | `frontend/src/styles/global.css` | tokens (light + dark), utilities, component classes |
 | `docs/screenshots/` | images used in the README |
 

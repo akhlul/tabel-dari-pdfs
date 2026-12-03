@@ -127,6 +127,7 @@ MIGRATIONS = [
     ("tables", "validated_by", "TEXT"),                            # who set the flag (valid / not a table)
     ("tables", "validated_at", "REAL"),
     ("jobs", "dismissed", "INTEGER NOT NULL DEFAULT 0"),           # hidden from the queue page (Clear Finished)
+    ("jobs", "skip_ocr", "INTEGER NOT NULL DEFAULT 0"),            # only the pages with a text layer (no OCR)
     ("documents", "page_rotations", "TEXT NOT NULL DEFAULT '[]'"),  # detected per page: 0 | 90 | 180 | 270
     ("documents", "page_rotation_overrides", "TEXT NOT NULL DEFAULT '{}'"),  # {"38": 270}: set by hand
 ]

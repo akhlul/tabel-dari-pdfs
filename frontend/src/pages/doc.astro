@@ -70,17 +70,17 @@ import Icon from '../components/Icon.astro';
     </nav>
     <section class="@container flex-1 min-w-0 flex flex-col bg-ink-100">
       <div class="h-9 shrink-0 flex items-center gap-md px-2 border-b border-ink-200 bg-ink-50 overflow-hidden" role="toolbar" aria-label="PDF view">
-        <button id="zout" class="btn-ghost btn-sm btn-icon" title="Zoom out (-)"><Icon name="zoomout" /></button>
+        <button id="zout" class="btn-ghost btn-sm btn-icon" data-cmd="pdf.zoomOut" title="Zoom out"><Icon name="zoomout" /></button>
         <button id="zlabel" class="btn-ghost btn-sm w-14 tabular-nums" title="Fit to width">100%</button>
-        <button id="zin" class="btn-ghost btn-sm btn-icon" title="Zoom in (+)"><Icon name="zoomin" /></button>
+        <button id="zin" class="btn-ghost btn-sm btn-icon" data-cmd="pdf.zoomIn" title="Zoom in"><Icon name="zoomin" /></button>
         <span class="w-px h-5 bg-ink-200 mx-1" role="separator"></span>
         <label class="text-[12px] text-ink-600 flex items-center gap-sm whitespace-nowrap">Page
           <input id="pgin" class="field h-6 w-12 px-1 text-center text-[12px]" value="1" />
           <span id="pgcount">of –</span></label>
         <span class="w-px h-5 bg-ink-200 mx-1" role="separator"></span>
-        <button id="draw" data-need="editor" class="btn-line btn-sm" title="Drag a rectangle over a table to extract only that area (R)"><Icon name="crop" class="size-3.5" /><span id="drawlabel">Draw Area</span></button>
-        <button id="seltext" class="btn-ghost btn-sm" title="Select and copy text, also inside table areas (T)"><Icon name="textCursor" class="size-3.5" /><span id="seltextlabel" class="hidden @2xl:inline">Select Text</span></button>
-        <button id="rotatepage" data-need="editor" class="btn-ghost btn-sm" title="Turn this page 90° clockwise, for a table printed sideways (Shift+click: back to the detected rotation)"><Icon name="rotate" class="size-3.5" /><span class="hidden @3xl:inline">Rotate Page</span><span class="@3xl:hidden">Rotate</span></button>
+        <button id="draw" data-need="editor" class="btn-line btn-sm" data-cmd="pdf.draw" title="Drag a rectangle over a table to extract only that area"><Icon name="crop" class="size-3.5" /><span id="drawlabel">Draw Area</span></button>
+        <button id="seltext" class="btn-ghost btn-sm" data-cmd="pdf.text" title="Select and copy text, also inside table areas"><Icon name="textCursor" class="size-3.5" /><span id="seltextlabel" class="hidden @2xl:inline">Select Text</span></button>
+        <button id="rotatepage" data-need="editor" class="btn-ghost btn-sm" title="Turn this page 90° clockwise, for a table printed sideways . Shift+click turns it back to the detected rotation"><Icon name="rotate" class="size-3.5" /><span class="hidden @3xl:inline">Rotate Page</span><span class="@3xl:hidden">Rotate</span></button>
         <button id="pagex" data-need="editor" class="btn-ghost btn-sm" title="Run extraction again on the page shown"><Icon name="reset" class="size-3.5" /><span class="hidden @3xl:inline">Extract This Page</span><span class="@3xl:hidden">This Page</span></button>
         <label class="ml-auto flex items-center gap-md text-[12px] text-ink-600 pr-1 whitespace-nowrap" title="Show the table areas on the PDF">
           <input id="boxes" type="checkbox" checked class="accent-brand-700" aria-label="Show areas" /><span class="hidden @2xl:inline">Show areas</span>
@@ -128,8 +128,8 @@ import Icon from '../components/Icon.astro';
         <div class="meta-label" id="flag-l">Status</div>
         <div class="flex items-center border border-ink-300 h-7 bg-surface" role="radiogroup" aria-labelledby="flag-l">
           <label class="flag-opt flex-1 justify-center" title="No decision yet"><input type="radio" name="flag" value="none" class="sr-only" />Unflagged</label>
-          <label class="flag-opt flex-1 justify-center" title="A real table, keep it (V)"><input type="radio" name="flag" value="valid" class="sr-only" /><Icon name="flagOk" class="size-3.5" />Valid</label>
-          <label class="flag-opt flex-1 justify-center" title="Not a table, e.g. a chart or a text box (X)"><input type="radio" name="flag" value="invalid" class="sr-only" /><Icon name="flagNo" class="size-3.5" />Not a Table</label>
+          <label class="flag-opt flex-1 justify-center" data-cmd="table.valid" title="A real table, keep it"><input type="radio" name="flag" value="valid" class="sr-only" /><Icon name="flagOk" class="size-3.5" />Valid</label>
+          <label class="flag-opt flex-1 justify-center" data-cmd="table.invalid" title="Not a table, e.g. a chart or a text box"><input type="radio" name="flag" value="invalid" class="sr-only" /><Icon name="flagNo" class="size-3.5" />Not a Table</label>
         </div>
       </div>
       <div><label for="mtitle" class="meta-label">Title</label>
@@ -157,7 +157,7 @@ import Icon from '../components/Icon.astro';
         </div>
       </div>
       <span class="flex-1"></span>
-      <button id="tdel" data-need="editor" class="btn-line btn-sm text-red-700 hover:!border-red-300" title="Mark as deleted; can be undone (Del)"><Icon name="trash" class="size-3.5" />Delete</button>
+      <button id="tdel" data-need="editor" class="btn-line btn-sm text-red-700 hover:!border-red-300" data-cmd="table.delete" title="Mark as deleted; can be undone"><Icon name="trash" class="size-3.5" />Delete</button>
     </div>
   </div>
 
@@ -179,6 +179,8 @@ import Icon from '../components/Icon.astro';
   import { PdfViewer, ZOOM_STEP } from '../lib/viewer';
   import { TableEditor, type EditorChange } from '../lib/editor';
   import { $, esc, h, ago, toast, toastError, plural, fmtBytes, fmtDate, parsePages, debounce, confirmDialog, initMenus, KIND_LABEL, contextMenu, isMenuKey, type MenuItem } from '../lib/ui';
+  import { COMMANDS, SCOPE_LABEL, keyLabel, keysOf, label as keyText, matchCmd, type Scope } from '../lib/keys';
+  import { syncKeys } from '../lib/keyprefs';
   import { icon } from '../lib/icons';
   import { Layout, LAYOUTS, type PaneId } from '../lib/layout';
   import { getSettings } from '../lib/settings';
@@ -201,7 +203,7 @@ import Icon from '../components/Icon.astro';
   let job: Job | null = null;
 
   // ------------------------------------------------------------ list filter (persisted)
-  const STATE_LABEL: Record<State, string> = { none: 'Unflagged', valid: 'Valid', invalid: 'Not a table', deleted: 'Deleted' };
+  const STATE_LABEL: Record<State, string> = { none: 'Unflagged', valid: 'Valid', invalid: 'Not a Table', deleted: 'Deleted' };
   const FKEY = 'tdp.docfilter';
   const filt: { states: State[]; edited: boolean; page: boolean } =
     JSON.parse(localStorage.getItem(FKEY) ?? 'null') ?? { states: ['none', 'valid', 'invalid'], edited: false, page: false };
@@ -241,9 +243,9 @@ import Icon from '../components/Icon.astro';
         <span class="w-4">${l.id === layout.id ? icon('check', 'size-4') : ''}</span></button>`).join('')}</div>
       <div class="border-t border-ink-200 my-1"></div>
       <button data-focus role="menuitemcheckbox" aria-checked="${layout.focusMode}" class="lp-opt !font-normal !bg-transparent !text-ink-800"><span class="lp-switch" aria-hidden="true"></span>
-        <span class="flex-1">Single Pane (Focus Mode)<span class="block text-[11px] text-ink-500">One pane at a time, in tabs</span></span><span class="kbd">F</span></button>
+        <span class="flex-1">Single Pane (Focus Mode)<span class="block text-[11px] text-ink-500">One pane at a time, in tabs</span></span><span class="kbd">${keyLabel('focus.toggle')}</span></button>
       ${narrow ? `<div class="px-3.5 py-1.5 text-[11.5px] text-ink-700 bg-orange-50 border-t border-ink-200">The window is narrow, so “${LAYOUTS.find((l) => l.id === eff)?.label ?? 'tabs'}” is used until it is wider.</div>` : ''}
-      <div class="px-3.5 py-2 bg-ink-50 border-t border-ink-200 text-[11px] text-ink-500 flex items-center gap-md">${icon('dot', 'size-3')}Drag dividers to resize. Double-click to reset. Alt+1, 2, 3, 4 jump to the PDF, list, details and cells.</div>`;
+      <div class="px-3.5 py-2 bg-ink-50 border-t border-ink-200 text-[11px] text-ink-500 flex items-center gap-md">${icon('dot', 'size-3')}Drag dividers to resize. Double-click to reset. ${keyLabel('pane.pdf')}, ${keyLabel('pane.list')}, ${keyLabel('pane.details')} and ${keyLabel('pane.cells')} jump to the PDF, list, details and cells; ${keyLabel('tab.next')} and ${keyLabel('tab.prev')} switch tabs. Press ${keyLabel('help.open')} for all shortcuts.</div>`;
   }
   $('#layoutmenu').addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-layout],[data-focus]');
@@ -473,7 +475,15 @@ import Icon from '../components/Icon.astro';
   const saveExpanded = () => localStorage.setItem('tdp.expanded', JSON.stringify([...expanded].slice(-200)));
   const visible = () => tables.filter(shown);
 
+  // set when the tables could not be loaded: every redraw of the list keeps showing it instead of "No tables found yet"
+  let listError = '';
   function renderList() {
+    if (listError) {
+      $('#tlist').innerHTML = `<div class="p-4 text-[12.5px]"><p class="text-red-700">The tables could not be loaded. ${esc(listError)}</p>
+        <button id="tretry" class="btn-line btn-sm mt-3">Retry</button></div>`;
+      $('#tretry').addEventListener('click', () => location.reload());
+      return;
+    }
     for (const id of [...picked]) if (!tables.some((t) => t.id === id)) picked.delete(id);
     const list = visible();
     $('#tlist').innerHTML = list.map((t) => {
@@ -495,7 +505,7 @@ import Icon from '../components/Icon.astro';
           class="w-full text-left flex items-center gap-md pl-1.5 pr-3 min-h-9 py-1 border-b border-ink-100 text-[12.5px] select-none
           ${isSel ? 'bg-brand-100 shadow-[inset_3px_0_0_var(--color-brand-600)]' : isPicked ? 'bg-brand-50 shadow-[inset_3px_0_0_var(--color-brand-300)]' : 'hover:bg-ink-50'}
           ${t.id === focusId ? 'row-focus' : ''} ${s === 'deleted' || s === 'invalid' ? 'text-ink-500' : ''}">
-        ${parts.length ? `<span data-caret="${t.id}" aria-hidden="true" class="w-4 h-6 grid place-items-center text-ink-500 hover:text-ink-900" title="${open ? 'Hide the joined parts' : 'Show the joined parts'} (→ / ←)">${icon(open ? 'chevron' : 'right', 'size-3.5')}</span>` : '<span class="w-4"></span>'}
+        ${parts.length ? `<span data-caret="${t.id}" aria-hidden="true" class="w-4 h-6 grid place-items-center text-ink-500 hover:text-ink-900" data-cmd="${open ? 'list.collapse' : 'list.expand'}" title="${open ? 'Hide the joined parts' : 'Show the joined parts'}">${icon(open ? 'chevron' : 'right', 'size-3.5')}</span>` : '<span class="w-4"></span>'}
         ${stateIcon(s)}
         <span class="w-12 shrink-0 text-[11px] font-semibold text-ink-500 tabular-nums">p${t.page}·T${idx}</span>
         <span class="flex-1 min-w-0 line-clamp-2 leading-snug ${isSel ? 'font-semibold' : ''} ${t.title ? (s === 'deleted' || s === 'invalid' ? '' : 'text-ink-900') : 'text-ink-500 italic'} ${s === 'deleted' ? 'line-through' : ''}">${esc(t.title || 'Untitled table')}</span>
@@ -603,13 +613,13 @@ import Icon from '../components/Icon.astro';
       if (one.parts?.length) items.push({ label: 'Unjoin All Parts', icon: 'splitCells', action: () => doUnjoin(one.id, one.parts[0]!.table_id) });
     }
     items.push('sep',
-      { label: 'Flag as Valid', icon: 'flagOk', hint: one ? 'V' : '', disabled: sel.every((t) => t.status === 'valid'), action: () => bulkAct(ids, 'valid') },
-      { label: 'Flag as Not a Table', icon: 'flagNo', hint: one ? 'X' : '', disabled: sel.every((t) => t.status === 'invalid'), action: () => bulkAct(ids, 'invalid') },
+      { label: 'Flag as Valid', icon: 'flagOk', cmd: one ? 'table.valid' : undefined, disabled: sel.every((t) => t.status === 'valid'), action: () => bulkAct(ids, 'valid') },
+      { label: 'Flag as Not a Table', icon: 'flagNo', cmd: one ? 'table.invalid' : undefined, disabled: sel.every((t) => t.status === 'invalid'), action: () => bulkAct(ids, 'invalid') },
       { label: 'Clear Flag', icon: 'dot', disabled: sel.every((t) => t.status === 'none'), action: () => bulkAct(ids, 'none') },
       'sep');
     if (one && !one.deleted) {
       items.push({ label: 'Show in PDF', icon: 'target', action: () => { layout.focus('A'); viewer.scrollToTable(one); } });
-      items.push({ label: 'Open in Editor', icon: 'edit', hint: 'Enter', action: () => openInEditor() });
+      items.push({ label: 'Open in Editor', icon: 'edit', cmd: 'list.open', action: () => openInEditor() });
       items.push({ label: 'Extract Area Again', icon: 'reset', disabled: !!one.parts?.length || !(one.bbox[2] - one.bbox[0] > 0), action: () => $('#trextract').click() });
       items.push({ label: 'Copy for Spreadsheet', icon: 'copy', action: () => $('#tcopy').click() });
     }
@@ -618,8 +628,8 @@ import Icon from '../components/Icon.astro';
       { label: `Export ${one ? 'Table' : `${sel.length} Tables`} to CSV`, icon: 'file', action: () => (location.href = api.manyExportUrl(ids, 'zip')) },
       'sep',
       allDeleted
-        ? { label: one ? 'Restore' : `Restore ${sel.length} Tables`, icon: 'restore', action: () => bulkAct(ids, 'restore') }
-        : { label: one ? 'Delete' : `Delete ${sel.length} Tables`, icon: 'trash', danger: true, hint: 'Del', action: () => bulkAct(ids, 'delete') },
+        ? { label: one ? 'Restore' : `Restore ${sel.length} Tables`, icon: 'restore', cmd: 'table.restore', action: () => bulkAct(ids, 'restore') }
+        : { label: one ? 'Delete' : `Delete ${sel.length} Tables`, icon: 'trash', danger: true, cmd: 'table.delete', action: () => bulkAct(ids, 'delete') },
     );
     contextMenu(at instanceof HTMLElement ? ($('#tlist').querySelector<HTMLElement>(`#row-${id}`) ?? at) : at, items);
   }
@@ -1023,11 +1033,11 @@ import Icon from '../components/Icon.astro';
   // ------------------------------------------------------------ jobs
   // selection to restore after a re-run replaced the selected table (new id, same place)
   let reselect: { page: number; bbox: BBox } | null = null;
-  async function runJob(pages: number[] | null) {
+  async function runJob(pages: number[] | null, skipOcr = false) {
     const t = tables.find((x) => x.id === selected);
     reselect = t ? { page: t.page, bbox: t.bbox } : null;
     try {
-      job = await api.startJob(doc.id, $<HTMLSelectElement>('#engine').value, pages);
+      job = await api.startJob(doc.id, $<HTMLSelectElement>('#engine').value, pages, true, skipOcr);
       pollJob();
     } catch (e: any) {
       if (e instanceof ApiError && e.status === 409 && e.data?.job) { // someone (else) already runs one: follow it
@@ -1036,7 +1046,7 @@ import Icon from '../components/Icon.astro';
         pollJob();
         return;
       }
-      toastError(e, () => runJob(pages));
+      toastError(e, () => runJob(pages, skipOcr));
     }
   }
 
@@ -1062,7 +1072,8 @@ import Icon from '../components/Icon.astro';
     if (job.status === 'done') {
       toast(`Found ${plural(job.found, 'table')} on ${plural(job.total, 'page')}. Flagged, edited and deleted tables were kept.`, 'ok');
       checkJoinOffer(true);
-      if (job.error) toast(`Some pages could not be read: ${job.error}`, 'error', { action: { label: 'Retry', run: () => runJob(job?.pages ?? null) } });
+      if (job.error?.startsWith('Warning:')) toast(job.error, 'error', { ms: 12000 }); // pages skipped: they need OCR
+      else if (job.error) toast(`Some pages could not be read: ${job.error}`, 'error', { action: { label: 'Retry', run: () => runJob(job?.pages ?? null) } });
       if (!selected && reselect) {
         const r = reselect;
         const ov = (b: BBox) => Math.max(0, Math.min(b[2], r.bbox[2]) - Math.max(b[0], r.bbox[0])) * Math.max(0, Math.min(b[3], r.bbox[3]) - Math.max(b[1], r.bbox[1]));
@@ -1070,6 +1081,10 @@ import Icon from '../components/Icon.astro';
         if (best && ov(best.bbox) > 0) select(best.id, false); // no scrolling: stay where the user is
       }
       reselect = null;
+    } else if (job.status === 'error' && job.error?.startsWith('Needs OCR')) {
+      const pages = job.pages; // the pages with text can still be searched: the others are skipped, with a warning
+      toast(`Finding tables failed: ${job.error}. Scan Text Pages Only finds the tables on the other pages; the tables on the pages that need OCR will be missing.`,
+        'error', { ms: 15000, action: { label: 'Scan Text Pages Only', run: () => runJob(pages, true) } });
     } else if (job.status === 'error') { const pages = job.pages; toast(`Finding tables failed: ${job.error}`, 'error', { action: { label: 'Retry', run: () => runJob(pages) } }); }
     job = null;
   }
@@ -1099,7 +1114,8 @@ import Icon from '../components/Icon.astro';
     $('#seltextlabel').textContent = on ? 'Stop Selecting Text' : 'Select Text';
     $('#seltext').classList.toggle('!bg-brand-50', on);
     $('#seltext').classList.toggle('!text-brand-700', on);
-    $('#seltext').title = on ? 'Back to selecting table areas (T or Esc)' : 'Select and copy text, also inside table areas (T)';
+    $('#seltext').dataset.cmd = on ? 'pdf.cancel' : 'pdf.text';
+    $('#seltext').title = on ? 'Back to selecting table areas' : 'Select and copy text, also inside table areas';
   }
 
   function setDraw(on: boolean) {
@@ -1107,7 +1123,8 @@ import Icon from '../components/Icon.astro';
     viewer.setDrawMode(on);
     // HIG: no checkable buttons, the label says what happens next
     $('#drawlabel').textContent = on ? 'Stop Drawing' : 'Draw Area';
-    $('#draw').title = on ? 'Stop drawing table areas (Esc)' : 'Drag a rectangle over a table to extract only that area (R)';
+    $('#draw').dataset.cmd = on ? 'pdf.cancel' : 'pdf.draw';
+    $('#draw').title = on ? 'Stop drawing table areas' : 'Drag a rectangle over a table to extract only that area';
     $('#drawhint').classList.toggle('hidden', !on);
   }
 
@@ -1174,18 +1191,30 @@ import Icon from '../components/Icon.astro';
       `<option value="${e.id}" ${e.available ? '' : 'disabled'} title="${esc(e.note || e.description)}">${esc(e.label)}${e.available ? '' : ' (not installed)'}</option>`).join('');
 
     for (const f of ['xlsx', 'zip', 'json'] as const) {
-      $(`#ex-${f}`).addEventListener('click', () => {
+      $(`#ex-${f}`).addEventListener('click', async () => {
         if (!tables.length) return toast('There are no tables to export yet. Use Get All Tables first.', 'error', { action: { label: 'Get All Tables', run: () => $('#run').click() } });
-        pending.forEach((_, k) => flush(k));
+        await flushAll(); // export what is on screen
         const include = document.querySelector<HTMLInputElement>('input[name="include"]:checked')!.value;
         location.href = api.docExportUrl(doc.id, f, include, $<HTMLSelectElement>('#decimal').value, $<HTMLInputElement>('#ex-title').checked);
       });
     }
 
-    tables = await api.tables(doc.id);
+    // the list shows placeholders while the tables load, and a message with Retry when that fails
+    const list = $('#tlist');
+    list.setAttribute('aria-busy', 'true');
+    list.innerHTML = `<div class="p-3 space-y-2" role="presentation">${'<div class="skeleton h-9"></div>'.repeat(5)}</div>`;
+    try { tables = await api.tables(doc.id); }
+    catch (e: any) { listError = e.message || 'Try again.'; }
+    list.removeAttribute('aria-busy');
     refresh();
     if (doc.has_pdf === false) showMissingPdf();
-    else await viewer.load(api.pdfUrl(doc.id), doc.pages, doc.rotations ?? []);
+    else {
+      const loadPdf = async () => {
+        try { await viewer.load(api.pdfUrl(doc.id), doc.pages, doc.rotations ?? []); }
+        catch (e) { toastError(e, loadPdf); }
+      };
+      await loadPdf();
+    }
     const saved = JSON.parse(localStorage.getItem(stateKey()) ?? 'null') as { table: string | null; page: number; zoom: number | null } | null;
     if (saved?.zoom) viewer.setZoom(saved.zoom);
 
@@ -1327,14 +1356,28 @@ import Icon from '../components/Icon.astro';
     else if (e.key === 'End') move(list.length - 1);
     else if (e.key === 'PageDown') move(i + 10);
     else if (e.key === 'PageUp') move(i - 10);
-    else if (e.key === ' ' && cur) { e.preventDefault(); picked.has(cur.id) ? picked.delete(cur.id) : picked.add(cur.id); anchorId = cur.id; renderList(); }
-    else if (e.key === 'Enter' && cur) { e.preventDefault(); if (selected !== cur.id) select(cur.id); openInEditor(); }
-    else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && cur?.parts?.length) {
-      e.preventDefault(); e.key === 'ArrowRight' ? expanded.add(cur.id) : expanded.delete(cur.id); saveExpanded(); renderList();
+    else {
+      const c = matchCmd(e, ['list', 'workspace']);
+      if (!c) return;
+      switch (c.id) {
+        case 'list.toggle': if (!cur) return; e.preventDefault(); picked.has(cur.id) ? picked.delete(cur.id) : picked.add(cur.id); anchorId = cur.id; renderList(); break;
+        case 'list.open': if (!cur) return; e.preventDefault(); if (selected !== cur.id) select(cur.id); openInEditor(); break;
+        case 'list.expand': case 'list.collapse':
+          if (!cur?.parts?.length) return;
+          e.preventDefault(); c.id === 'list.expand' ? expanded.add(cur.id) : expanded.delete(cur.id); saveExpanded(); renderList(); break;
+        case 'list.selectAll': e.preventDefault(); list.forEach((x) => picked.add(x.id)); renderList(); break;
+        case 'list.menu': if (!cur) return; e.preventDefault(); rowMenu($('#tlist').querySelector<HTMLElement>(`#row-${cur.id}`) ?? $('#tlist'), cur.id); break;
+        // Delete removes the picked tables that are still there, Shift+Delete brings back the deleted ones
+        case 'table.delete': case 'table.restore': {
+          if (!cur || !canEdit()) return;
+          e.preventDefault();
+          const gone = c.id === 'table.restore';
+          const ids = (picked.size ? [...picked] : [cur.id]).filter((id) => !!tables.find((t) => t.id === id)?.deleted === gone);
+          if (ids.length) bulkAct(ids, gone ? 'restore' : 'delete');
+          break;
+        }
+      }
     }
-    else if ((e.key === 'Delete') && cur && canEdit()) { e.preventDefault(); const ids = picked.size ? [...picked] : [cur.id]; bulkAct(ids, tables.find((t) => t.id === ids[0])?.deleted ? 'restore' : 'delete'); }
-    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); list.forEach((x) => picked.add(x.id)); renderList(); }
-    else if (isMenuKey(e) && cur) { e.preventDefault(); rowMenu($('#tlist').querySelector<HTMLElement>(`#row-${cur.id}`) ?? $('#tlist'), cur.id); }
   });
   $('#tlist').addEventListener('mousedown', (e) => { if (e.shiftKey) e.preventDefault(); }); // no text selection on shift-click
   $('#tlist').addEventListener('contextmenu', (e) => {
@@ -1345,11 +1388,11 @@ import Icon from '../components/Icon.astro';
       const k = +part.dataset.pidx!;
       if (selected !== p.id) { picked.clear(); picked.add(p.id); select(p.id, false); }
       const items: MenuItem[] = [{ heading: `${label(p)} · ${k < 0 ? 'first part' : `part ${k + 2}`} · page ${k < 0 ? p.page : p.parts[k]!.page}` },
-        { label: `Show page ${k < 0 ? p.page : p.parts[k]!.page} rows in editor`, icon: 'table', action: () => revealPart(p.id, k) },
+        { label: `Show Page ${k < 0 ? p.page : p.parts[k]!.page} Rows in Editor`, icon: 'table', action: () => revealPart(p.id, k) },
         { label: 'Show in PDF', icon: 'target', action: () => { layout.focus('A'); viewer.scrollToTable(k < 0 ? p : { ...p, page: p.parts[k]!.page, bbox: p.parts[k]!.bbox }); } }];
       if (!canEdit()) { /* visitors cannot unjoin */ }
-      else if (k >= 0) items.push({ label: k === p.parts.length - 1 ? 'Unjoin this part' : `Unjoin this part and ${p.parts.length - 1 - k} after it`, icon: 'splitCells', danger: true, action: () => doUnjoin(p.id, p.parts[k]!.table_id) });
-      else items.push({ label: 'Unjoin all parts', icon: 'splitCells', danger: true, action: () => doUnjoin(p.id, p.parts[0]!.table_id) });
+      else if (k >= 0) items.push({ label: k === p.parts.length - 1 ? 'Unjoin This Part' : `Unjoin This Part and ${p.parts.length - 1 - k} After It`, icon: 'splitCells', danger: true, action: () => doUnjoin(p.id, p.parts[k]!.table_id) });
+      else items.push({ label: 'Unjoin All Parts', icon: 'splitCells', danger: true, action: () => doUnjoin(p.id, p.parts[0]!.table_id) });
       contextMenu(e, items);
       return;
     }
@@ -1358,7 +1401,7 @@ import Icon from '../components/Icon.astro';
   });
   $('#addtable').addEventListener('click', async () => {
     try { const t = await api.createTable(doc.id, viewer.current); replaceTable(t, false); select(t.id); }
-    catch (e: any) { toast(e.message, 'error'); }
+    catch (e: any) { toastError(e, () => $('#addtable').click()); }
   });
 
   $('#tcopy').addEventListener('click', async () => {
@@ -1381,39 +1424,85 @@ import Icon from '../components/Icon.astro';
     } catch (e: any) { toastError(e); }
   });
 
-  // pane / tab shortcuts work everywhere (HIG: standard tab-switching shortcuts)
+  // every key goes through lib/keys.ts: `global` ones work everywhere (also inside fields), `workspace` ones only
+  // outside fields and dialogs, and not when a list or grid already handled the key
   addEventListener('keydown', (e) => {
-    if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
+    const c = matchCmd(e, ['global']);
+    if (!c) return;
+    if (c.id.startsWith('pane.')) {
       e.preventDefault();
-      const p = (['A', 'B', 'M', 'G'] as const)[+e.key - 1]!;
+      const p = (['A', 'B', 'M', 'G'] as const)[['pane.pdf', 'pane.list', 'pane.details', 'pane.cells'].indexOf(c.id)]!;
       layout.focus(p);
       ({ A: () => $('#scroller').focus(), B: () => $('#tlist').focus(), M: () => (selected ? $('#mtitle').focus() : $('#paneM').focus()),
         G: () => (selected ? editor.focusCell(0, 0) : $('#editor').focus()) } as Record<PaneId, () => void>)[p]();
-    } else if (e.ctrlKey && (e.key === 'PageDown' || e.key === 'PageUp')) {
-      if (layout.cycleTab(e.key === 'PageDown' ? 1 : -1)) e.preventDefault();
-    }
+    } else if (layout.cycleTab(c.id === 'tab.next' ? 1 : -1)) e.preventDefault();
   }, true);
   $('#scroller').tabIndex = 0;
   $('#editor').tabIndex = -1;
+  $('#paneM').tabIndex = -1;
 
   addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement;
-    if (t.closest('input,select,textarea,[contenteditable],[role=menu]')) return;
-    if ((e.key === 'r' || e.key === 'R') && canEdit()) setDraw(!viewer.drawMode);
-    else if (!e.ctrlKey && !e.metaKey && (e.key === 't' || e.key === 'T')) setTextMode(!viewer.textMode);
-    else if (e.key === 'Escape') { setDraw(false); setTextMode(false); }
-    else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) layout.setFocusMode(!layout.focusMode);
-    else if (e.key === '+' || e.key === '=') viewer.setZoom(viewer.zoom * ZOOM_STEP);
-    else if (e.key === '-') viewer.setZoom(viewer.zoom / ZOOM_STEP);
-    else if (selected && canEdit() && !e.ctrlKey && !e.altKey && (e.key === 'v' || e.key === 'x')) { const s = cur()?.status; const want = e.key === 'v' ? 'valid' : 'invalid'; setFlag(s === want ? 'none' : want); }
-    else if (selected && canEdit() && e.key === 'Delete' && !t.closest('#tlist')) { const c = cur(); if (c && !c.deleted) deleteTable(c); }
-    else if (e.key === 'j' || e.key === 'k') {
-      const list = tables.filter(shown);
-      const i = list.findIndex((x) => x.id === selected);
-      const n = list[Math.max(0, Math.min(list.length - 1, i + (e.key === 'j' ? 1 : -1)))];
-      if (n) select(n.id);
+    if (e.defaultPrevented || t.closest('input,select,textarea,[contenteditable],[role=menu]') || document.querySelector('dialog[open]')) return;
+    const c = matchCmd(e, ['workspace']);
+    if (!c) return;
+    const edit = canEdit();
+    switch (c.id) {
+      case 'pdf.draw': if (edit) setDraw(!viewer.drawMode); break;
+      case 'pdf.text': setTextMode(!viewer.textMode); break;
+      case 'pdf.cancel': setDraw(false); setTextMode(false); break;
+      case 'focus.toggle': layout.setFocusMode(!layout.focusMode); break;
+      case 'pdf.zoomIn': viewer.setZoom(viewer.zoom * ZOOM_STEP); break;
+      case 'pdf.zoomOut': viewer.setZoom(viewer.zoom / ZOOM_STEP); break;
+      case 'table.valid': case 'table.invalid': {
+        if (!selected || !edit) break;
+        const want = c.id === 'table.valid' ? 'valid' : 'invalid';
+        setFlag(cur()?.status === want ? 'none' : want);
+        break;
+      }
+      case 'table.delete': { const x = cur(); if (selected && edit && x && !x.deleted) deleteTable(x); break; }
+      case 'table.restore': { const x = cur(); if (selected && edit && x?.deleted) bulkAct([x.id], 'restore'); break; }
+      case 'table.next': case 'table.prev': {
+        const list = tables.filter(shown);
+        const i = list.findIndex((x) => x.id === selected);
+        const n = list[Math.max(0, Math.min(list.length - 1, i + (c.id === 'table.next' ? 1 : -1)))];
+        if (n) select(n.id);
+        break;
+      }
+      case 'help.open': e.preventDefault(); showKeys(); break;
     }
   });
 
+  // "?" lists every shortcut, read from the registry (so it shows the keys as they are now)
+  const EDITING = /^(table\.(valid|invalid|delete|restore)|pdf\.draw|edit\.|cells\.(merge|unmerge|clear)|cell\.enter)/;
+  function showKeys() {
+    const edit = canEdit();
+    const order: Scope[] = ['global', 'workspace', 'list', 'grid'];
+    const keys = (id: string) => keysOf(id).map((k) => `<kbd class="kbd">${esc(keyText(k))}</kbd>`).join(' <span class="text-ink-400">or</span> ');
+    const sections = order.map((s) => {
+      const rows = COMMANDS.filter((c) => c.scope === s && c.id !== 'help.open' && (edit || !EDITING.test(c.id)));
+      return rows.length ? `<h3 class="col-span-2 mt-3 first:mt-0 text-[10.5px] font-semibold uppercase tracking-wider text-ink-500">${SCOPE_LABEL[s]}</h3>`
+        + rows.map((c) => `<dt>${esc(c.label)}</dt><dd class="text-right">${keys(c.id)}</dd>`).join('') : '';
+    }).join('');
+    const dlg = h(`<dialog aria-labelledby="ks-t" class="panel p-0 shadow-2xl backdrop:bg-black/40 w-[520px] max-w-[94vw] m-auto mt-[8vh] border-ink-400">
+      <div class="flex items-center gap-lg px-4 h-12 border-b border-ink-200">
+        <h2 id="ks-t" class="font-semibold text-ink-900 text-[15px]">Keyboard Shortcuts</h2><span class="flex-1"></span>
+        <button data-close class="btn-ghost btn-sm btn-icon" title="Close (Esc)">${icon('x')}</button>
+      </div>
+      <dl class="px-5 py-3 grid grid-cols-[1fr_auto] gap-x-6 gap-y-1.5 text-[12.5px] text-ink-700 max-h-[70vh] overflow-auto">${sections}
+        <h3 class="col-span-2 mt-3 text-[10.5px] font-semibold uppercase tracking-wider text-ink-500">Also</h3>
+        <dt>Move or resize a selected table area in the PDF</dt><dd class="text-right"><kbd class="kbd">Arrows</kbd> <kbd class="kbd">Shift+Arrows</kbd></dd>
+        <dt>Resize a pane</dt><dd class="text-right"><kbd class="kbd">Arrows</kbd> on its divider</dd>
+        <dt>Size the cells</dt><dd class="text-right"><kbd class="kbd">${keyText('Mod+Wheel')}</kbd></dd>
+      </dl></dialog>`) as HTMLDialogElement;
+    dlg.addEventListener('click', (ev) => { if ((ev.target as HTMLElement).closest('[data-close]') || ev.target === dlg) dlg.close(); });
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
   init();
+  // the user's own shortcuts: compare this browser's with the account's (may ask once), then keep hints in step
+  syncKeys();
+  addEventListener('tdp-keys', () => renderLayoutMenu());
 </script>
